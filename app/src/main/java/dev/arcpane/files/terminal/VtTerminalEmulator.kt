@@ -213,11 +213,13 @@ class VtTerminalEmulator(
     private val activeScreen: ArrayList<GridRow>
         get() = if (isAltScreen) altScreen else mainScreen
 
-    fun feed(bytes: ByteArray, length: Int = bytes.size) = synchronized(this) {
-        for (i in 0 until length) {
-            decodeUtf8Byte(bytes[i].toInt() and 0xFF)
+    fun feed(bytes: ByteArray, length: Int = bytes.size) {
+        synchronized(this) {
+            for (i in 0 until length) {
+                decodeUtf8Byte(bytes[i].toInt() and 0xFF)
+            }
+            revision++
         }
-        revision++
     }
 
     fun feedText(text: String) {
@@ -225,22 +227,24 @@ class VtTerminalEmulator(
         feed(bytes, bytes.size)
     }
 
-    fun resize(newRows: Int, newCols: Int) = synchronized(this) {
-        val targetRows = newRows.coerceIn(2, 500)
-        val targetCols = newCols.coerceIn(10, 500)
-        if (targetRows == rows && targetCols == cols) return
+    fun resize(newRows: Int, newCols: Int) {
+        synchronized(this) {
+            val targetRows = newRows.coerceIn(2, 500)
+            val targetCols = newCols.coerceIn(10, 500)
+            if (targetRows == rows && targetCols == cols) return
 
-        resizeScreen(mainScreen, targetRows, targetCols, pushScrollback = !isAltScreen)
-        resizeScreen(altScreen, targetRows, targetCols, pushScrollback = false)
+            resizeScreen(mainScreen, targetRows, targetCols, pushScrollback = !isAltScreen)
+            resizeScreen(altScreen, targetRows, targetCols, pushScrollback = false)
 
-        rows = targetRows
-        cols = targetCols
-        scrollTop = 0
-        scrollBottom = rows - 1
-        cursorRow = cursorRow.coerceIn(0, rows - 1)
-        cursorCol = cursorCol.coerceIn(0, cols - 1)
-        pendingWrap = false
-        revision++
+            rows = targetRows
+            cols = targetCols
+            scrollTop = 0
+            scrollBottom = rows - 1
+            cursorRow = cursorRow.coerceIn(0, rows - 1)
+            cursorCol = cursorCol.coerceIn(0, cols - 1)
+            pendingWrap = false
+            revision++
+        }
     }
 
     private fun resizeScreen(screen: ArrayList<GridRow>, targetRows: Int, targetCols: Int, pushScrollback: Boolean) {

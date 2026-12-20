@@ -116,7 +116,11 @@ object ShellLaunchBuilder {
         return if (startAsRoot) {
             val suBinary = SU_CANDIDATES.firstOrNull { fileExistsCheck(it) } ?: "su"
             val effectiveTarget = if (requestedDir.isNotBlank()) {
-                RootPathResolver.resolveEffectivePath(requestedDir)
+                if (RootPathResolver.isAndroidRestrictedPath(requestedDir)) {
+                    RootPathResolver.toDataMediaPath(requestedDir) ?: requestedDir
+                } else {
+                    requestedDir
+                }
             } else {
                 ""
             }
