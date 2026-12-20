@@ -1,7 +1,9 @@
 package dev.arcpane.files.data
 
 import dev.arcpane.files.vfs.VfsRegistry
+import dev.arcpane.files.vfs.remote.HostKeyPromptHandler
 import dev.arcpane.files.vfs.remote.RemoteConnection
+import dev.arcpane.files.vfs.remote.RemoteConnectionPool
 import dev.arcpane.files.vfs.remote.RemoteConnectionTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,12 +16,15 @@ import java.io.File
 
 /**
  * Persists remote FTP/SMB/SFTP connections encrypted via Android Keystore AES-GCM
- * and keeps VfsRegistry synchronized.
+ * and keeps VfsRegistry + RemoteConnectionPool synchronized.
  */
 class RemoteConnectionRepository(
     private val storageFile: File,
     private val cipher: CipherEngine,
-    private val vfsRegistry: VfsRegistry
+    private val vfsRegistry: VfsRegistry,
+    private val connectionPool: RemoteConnectionPool = RemoteConnectionPool(),
+    private val knownHostsRepo: KnownHostsRepository? = null,
+    private val hostKeyPromptHandler: HostKeyPromptHandler? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -47,6 +52,7 @@ class RemoteConnectionRepository(
     }
 
     suspend fun upsert(connection: RemoteConnection) {
+        connectionPool.invalidate(connection.id)
         val current = _connections.value.toMutableList()
         val idx = current.indexOfFirst { it.id == connection.id }
         if (idx >= 0) current[idx] = connection else current.add(connection)
@@ -54,6 +60,7 @@ class RemoteConnectionRepository(
     }
 
     suspend fun delete(connectionId: String) {
+        connectionPool.invalidate(connectionId)
         val next = _connections.value.filterNot { it.id == connectionId }
         saveAndSync(next)
     }
@@ -77,7 +84,15 @@ class RemoteConnectionRepository(
     private fun syncRegistry(list: List<RemoteConnection>) {
         vfsRegistry.clearRemotes()
         for (conn in list) {
-            vfsRegistry.registerRemote(conn.id, RemoteConnectionTester.buildProvider(conn))
+            vfsRegistry.registerRemote(
+                conn.id,
+                RemoteConnectionTester.buildProvider(
+                    connection = conn,
+                    pool = connectionPool,
+                    knownHostsRepo = knownHostsRepo,
+                    hostKeyPromptHandler = hostKeyPromptHandler
+                )
+            )
         }
     }
 }

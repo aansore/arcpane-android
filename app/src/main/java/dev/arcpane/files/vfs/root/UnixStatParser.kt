@@ -1,7 +1,11 @@
 package dev.arcpane.files.vfs.root
 
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
 /**
- * Pure Kotlin parser for Unix permission strings, `stat` output, and `ls -la` fallback lines.
+ * Pure Kotlin parser for Unix permission strings, Android toybox `stat`, and `ls -lan [--full-time]` lines.
  */
 object UnixStatParser {
 
@@ -17,6 +21,15 @@ object UnixStatParser {
         val symlinkTarget: String?
     )
 
+    private val fullTimeFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
+    }
+    private val isoShortFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+    }
+
     /**
      * Converts a 10-char Unix mode string (e.g. "drwxr-xr-x", "-rwsr-xr-x", "lrwxrwxrwx")
      * into an integer octal mode (e.g. 0755, 04755, 0777).
@@ -26,29 +39,26 @@ object UnixStatParser {
         if (clean.length < 10) return null
         val perms = clean.substring(1, 10)
         var mode = 0
-        // Owner
         if (perms[0] == 'r') mode = mode or 0x100
         if (perms[1] == 'w') mode = mode or 0x80
         when (perms[2]) {
             'x' -> mode = mode or 0x40
-            's' -> mode = mode or 0x840 // suid + x
-            'S' -> mode = mode or 0x800 // suid only
+            's' -> mode = mode or 0x840
+            'S' -> mode = mode or 0x800
         }
-        // Group
         if (perms[3] == 'r') mode = mode or 0x20
         if (perms[4] == 'w') mode = mode or 0x10
         when (perms[5]) {
             'x' -> mode = mode or 0x8
-            's' -> mode = mode or 0x408 // sgid + x
-            'S' -> mode = mode or 0x400 // sgid only
+            's' -> mode = mode or 0x408
+            'S' -> mode = mode or 0x400
         }
-        // Others
         if (perms[6] == 'r') mode = mode or 0x4
         if (perms[7] == 'w') mode = mode or 0x2
         when (perms[8]) {
             'x' -> mode = mode or 0x1
-            't' -> mode = mode or 0x201 // sticky + x
-            'T' -> mode = mode or 0x200 // sticky only
+            't' -> mode = mode or 0x201
+            'T' -> mode = mode or 0x200
         }
         return mode
     }
@@ -99,11 +109,14 @@ object UnixStatParser {
     }
 
     /**
-     * Parses a single line produced by:
-     * `stat -c '%a|%u|%g|%s|%Y|%F|%n|%N'`
-     * Note: %N may contain `'name' -> 'target'` for symlinks.
+     * Parses a toybox-safe 7-field stat line: `stat -c '%a|%u|%g|%s|%Y|%F|%n'`
+     * (also compatible with legacy 8-field lines including `%N`).
      */
-    fun parseStatLine(line: String): StatMetadata? {
+    fun parseSimpleStatLine(line: String, symlinkTargetOverride: String? = null): StatMetadata? {
+        return parseStatLine(line, symlinkTargetOverride)
+    }
+
+    fun parseStatLine(line: String, symlinkTargetOverride: String? = null): StatMetadata? {
         val parts = line.split('|', limit = 8)
         if (parts.size < 7) return null
         val octalMode = parts[0].trim().toIntOrNull(8) ?: return null
@@ -116,9 +129,11 @@ object UnixStatParser {
         val quoted = if (parts.size >= 8) parts[7].trim() else ""
 
         val name = rawPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
-        val isSymlink = typeStr.contains("symbolic link") || quoted.contains(" -> ")
+        val isSymlink = symlinkTargetOverride != null ||
+            typeStr.contains("symbolic link") ||
+            quoted.contains(" -> ")
         val isDir = typeStr.contains("directory")
-        val target = if (isSymlink && quoted.contains(" -> ")) {
+        val target = symlinkTargetOverride ?: if (isSymlink && quoted.contains(" -> ")) {
             quoted.substringAfter(" -> ").trim().removeSurrounding("'").removeSurrounding("`", "'")
         } else {
             null
@@ -137,44 +152,77 @@ object UnixStatParser {
     }
 
     /**
-     * Parses a single output line from `ls -la`.
+     * Parses Android toybox / busybox `ls -la`, `ls -lan`, and `ls -lan --full-time` lines.
+     * Preserves spaces in filenames and handles device nodes (`major, minor`) cleanly.
      */
     fun parseLsLine(line: String): StatMetadata? {
         val trimmed = line.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("total ")) return null
-        // Typical Android toybox ls -la:
-        // drwxr-xr-x 2 root root 4096 2026-01-01 12:00 bin
-        // lrwxrwxrwx 1 root root   11 2026-01-01 12:00 bin -> /system/bin
-        val tokens = trimmed.split(Regex("\\s+"))
-        if (tokens.size < 7) return null
-        val modeStr = tokens[0]
-        if (modeStr.length < 10) return null
+
+        // Match mode, links, uid, gid, (optional major, minor or size), and remainder starting at date
+        val modeMatch = Regex(
+            "^([bcdlps-][rwxstST-]{9})[.@+]?\\s+\\d+\\s+(\\S+)\\s+(\\S+)\\s+(?:\\d+,\\s*\\d+|(\\d+))\\s+(.+)$"
+        ).matchEntire(trimmed) ?: return null
+
+        val modeStr = modeMatch.groupValues[1]
         val octal = parsePermissionString(modeStr) ?: return null
+        val uid = modeMatch.groupValues[2].toIntOrNull()
+        val gid = modeMatch.groupValues[3].toIntOrNull()
+        val size = modeMatch.groupValues[4].toLongOrNull() ?: 0L
+        val afterSize = modeMatch.groupValues[5]
+
+        // Format A (--full-time): 2026-12-20 12:34:56.123456789 +0000 filename
+        val fullTimeMatch = Regex(
+            "^(\\d{4}-\\d{2}-\\d{2})\\s+(\\d{2}:\\d{2}:\\d{2})(?:\\.\\d+)?\\s+([+-]\\d{4})\\s+(.+)$"
+        ).matchEntire(afterSize)
+
+        // Format B (ISO short): 2026-12-20 12:34 filename
+        val isoShortMatch = if (fullTimeMatch == null) {
+            Regex("^(\\d{4}-\\d{2}-\\d{2})\\s+(\\d{2}:\\d{2})\\s+(.+)$").matchEntire(afterSize)
+        } else null
+
+        // Format C (Classic): Dec 20 12:34 filename OR Dec 20  2026 filename
+        val classicMatch = if (fullTimeMatch == null && isoShortMatch == null) {
+            Regex("^[A-Za-z]{3}\\s+\\d{1,2}\\s+(?:\\d{2}:\\d{2}|\\d{4})\\s+(.+)$").matchEntire(afterSize)
+        } else null
+
+        val mtimeMillis: Long
+        val rawName: String
+        when {
+            fullTimeMatch != null -> {
+                val datePart = "${fullTimeMatch.groupValues[1]} ${fullTimeMatch.groupValues[2]} ${fullTimeMatch.groupValues[3]}"
+                mtimeMillis = runCatching { fullTimeFormat.get()?.parse(datePart)?.time ?: 0L }.getOrDefault(0L)
+                rawName = fullTimeMatch.groupValues[4]
+            }
+            isoShortMatch != null -> {
+                val datePart = "${isoShortMatch.groupValues[1]} ${isoShortMatch.groupValues[2]}"
+                mtimeMillis = runCatching { isoShortFormat.get()?.parse(datePart)?.time ?: 0L }.getOrDefault(0L)
+                rawName = isoShortMatch.groupValues[3]
+            }
+            classicMatch != null -> {
+                mtimeMillis = 0L
+                rawName = classicMatch.groupValues[1]
+            }
+            else -> return null
+        }
+
         val isDir = modeStr[0] == 'd'
         val isSymlink = modeStr[0] == 'l'
-        val uid = tokens[2].toIntOrNull()
-        val gid = tokens[3].toIntOrNull()
-        val size = tokens[4].toLongOrNull() ?: 0L
-
-        // Find where the filename starts (after date+time or month+day+time)
-        val nameStartToken = if (tokens.size >= 8 && tokens[5].contains('-')) 7 else 8
-        if (tokens.size <= nameStartToken) return null
-        val restName = tokens.subList(nameStartToken, tokens.size).joinToString(" ")
-        val (name, target) = if (isSymlink && restName.contains(" -> ")) {
-            restName.substringBefore(" -> ") to restName.substringAfter(" -> ")
+        val (name, target) = if (isSymlink && rawName.contains(" -> ")) {
+            rawName.substringBefore(" -> ") to rawName.substringAfter(" -> ")
         } else {
-            restName to null
+            rawName to null
         }
         if (name == "." || name == "..") return null
 
         return StatMetadata(
             name = name,
             octalMode = octal,
-            permissionsDisplay = modeStr.substring(0, 10),
+            permissionsDisplay = modeStr,
             uid = uid,
             gid = gid,
             size = if (isDir) 0L else size,
-            lastModifiedMillis = 0L,
+            lastModifiedMillis = mtimeMillis,
             isDirectory = isDir,
             symlinkTarget = target
         )

@@ -5,6 +5,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
+import dev.arcpane.files.data.KnownHostsRepository
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
 import dev.arcpane.files.vfs.FileSystemProvider
@@ -22,10 +23,16 @@ import java.io.OutputStream
 import java.util.Properties
 
 /**
- * SFTP FileSystemProvider backed by com.github.mwiede:jsch (supports password and Ed25519/RSA private keys).
+ * SFTP FileSystemProvider backed by mwiede/jsch featuring:
+ * - TOFU `known_hosts` host-key verification with `StrictHostKeyChecking=yes`
+ * - Multiplexed pooled SSH sessions with ServerAlive keep-alive probes
+ * - Password and Ed25519/RSA private key authentication
  */
 class SftpFileSystemProvider(
-    private val connection: RemoteConnection
+    private val connection: RemoteConnection,
+    private val pool: RemoteConnectionPool = RemoteConnectionPool(),
+    private val knownHostsRepo: KnownHostsRepository? = null,
+    private val hostKeyPromptHandler: HostKeyPromptHandler? = null
 ) : FileSystemProvider {
 
     override val scheme: FileScheme = FileScheme.SFTP
@@ -38,8 +45,18 @@ class SftpFileSystemProvider(
         requiresStagingForEditor = true
     )
 
-    private fun openSessionAndChannel(): Pair<Session, ChannelSftp> {
+    private fun createSession(): Session {
         val jsch = JSch()
+        if (knownHostsRepo != null && hostKeyPromptHandler != null) {
+            jsch.setHostKeyRepository(
+                ArcPaneHostKeyRepository(
+                    targetHost = connection.host,
+                    targetPort = connection.port,
+                    knownHostsRepo = knownHostsRepo,
+                    promptHandler = hostKeyPromptHandler
+                )
+            )
+        }
         if (connection.privateKeyPem.isNotBlank()) {
             val passphraseBytes = if (connection.passphrase.isNotEmpty()) {
                 connection.passphrase.toByteArray(Charsets.UTF_8)
@@ -58,25 +75,38 @@ class SftpFileSystemProvider(
             session.setPassword(connection.password)
         }
         val config = Properties().apply {
-            // Note: TOFU known_hosts pinning planned for v0.2.0
-            put("StrictHostKeyChecking", "no")
+            put(
+                "StrictHostKeyChecking",
+                if (knownHostsRepo != null && hostKeyPromptHandler != null) "yes" else "no"
+            )
         }
         session.setConfig(config)
         session.timeout = 15_000
+        session.serverAliveInterval = 20_000
+        session.serverAliveCountMax = 3
         session.connect(15_000)
+        return session
+    }
 
-        val channel = session.openChannel("sftp") as ChannelSftp
+    private fun openChannel(): ChannelSftp {
+        val session = pool.sftpPool.getOrCreate(connection.id) { createSession() }
+        val channel = try {
+            session.openChannel("sftp") as ChannelSftp
+        } catch (e: Throwable) {
+            pool.sftpPool.invalidate(connection.id)
+            val fresh = pool.sftpPool.getOrCreate(connection.id) { createSession() }
+            fresh.openChannel("sftp") as ChannelSftp
+        }
         channel.connect(15_000)
-        return session to channel
+        return channel
     }
 
     private suspend fun <T> withSftp(block: (ChannelSftp) -> T): T = withContext(Dispatchers.IO) {
-        val (session, channel) = openSessionAndChannel()
+        val channel = openChannel()
         try {
             block(channel)
         } finally {
             runCatching { channel.disconnect() }
-            runCatching { session.disconnect() }
         }
     }
 
@@ -110,11 +140,11 @@ class SftpFileSystemProvider(
 
     override suspend fun openInputStream(uri: String): InputStream = withContext(Dispatchers.IO) {
         val path = VfsUri.parse(uri).path
-        val (session, channel) = openSessionAndChannel()
+        val channel = openChannel()
         val raw = try {
             channel.get(path)
         } catch (e: Throwable) {
-            runCatching { channel.disconnect(); session.disconnect() }
+            runCatching { channel.disconnect() }
             throw e
         }
         object : FilterInputStream(raw) {
@@ -123,7 +153,6 @@ class SftpFileSystemProvider(
                     super.close()
                 } finally {
                     runCatching { channel.disconnect() }
-                    runCatching { session.disconnect() }
                 }
             }
         }
@@ -132,12 +161,12 @@ class SftpFileSystemProvider(
     override suspend fun openOutputStream(uri: String, append: Boolean): OutputStream =
         withContext(Dispatchers.IO) {
             val path = VfsUri.parse(uri).path
-            val (session, channel) = openSessionAndChannel()
+            val channel = openChannel()
             val mode = if (append) ChannelSftp.APPEND else ChannelSftp.OVERWRITE
             val raw = try {
                 channel.put(path, mode)
             } catch (e: Throwable) {
-                runCatching { channel.disconnect(); session.disconnect() }
+                runCatching { channel.disconnect() }
                 throw e
             }
             object : FilterOutputStream(raw) {
@@ -150,7 +179,6 @@ class SftpFileSystemProvider(
                         super.close()
                     } finally {
                         runCatching { channel.disconnect() }
-                        runCatching { session.disconnect() }
                     }
                 }
             }

@@ -7,8 +7,6 @@ import dev.arcpane.files.vfs.MimeTypeResolver
 import dev.arcpane.files.vfs.ProviderCapabilities
 import dev.arcpane.files.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
@@ -21,12 +19,15 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.Duration
 
 /**
- * FTP / FTPS FileSystemProvider backed by Apache Commons Net.
+ * FTP / FTPS FileSystemProvider backed by Apache Commons Net with pooled session reuse
+ * and NOOP keep-alive health validation.
  */
 class FtpFileSystemProvider(
-    private val connection: RemoteConnection
+    private val connection: RemoteConnection,
+    private val pool: RemoteConnectionPool = RemoteConnectionPool()
 ) : FileSystemProvider {
 
     override val scheme: FileScheme = FileScheme.FTP
@@ -39,8 +40,6 @@ class FtpFileSystemProvider(
         requiresStagingForEditor = true
     )
 
-    private val mutex = Mutex()
-
     private fun connectNewClient(): FTPClient {
         val client = if (connection.protocol == RemoteProtocol.FTPS) {
             FTPSClient(false)
@@ -50,7 +49,8 @@ class FtpFileSystemProvider(
         client.controlEncoding = connection.charset.ifBlank { "UTF-8" }
         client.connectTimeout = 15_000
         client.defaultTimeout = 20_000
-        client.setDataTimeout(java.time.Duration.ofSeconds(30))
+        client.setDataTimeout(Duration.ofSeconds(30))
+        client.controlKeepAliveTimeout = Duration.ofSeconds(30)
         client.connect(connection.host, connection.port)
 
         val reply = client.replyCode
@@ -83,19 +83,15 @@ class FtpFileSystemProvider(
     }
 
     private suspend fun <T> withClient(block: (FTPClient) -> T): T = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val client = connectNewClient()
-            try {
+        pool.ftpPool.withResource(
+            key = connection.id,
+            factory = { connectNewClient() },
+            block = { client ->
+                client.setFileType(FTP.BINARY_FILE_TYPE)
+                if (connection.passiveMode) client.enterLocalPassiveMode() else client.enterLocalActiveMode()
                 block(client)
-            } finally {
-                runCatching {
-                    if (client.isConnected) {
-                        client.logout()
-                        client.disconnect()
-                    }
-                }
             }
-        }
+        )
     }
 
     override suspend fun list(uri: String): List<FileNode> = withClient { client ->
@@ -133,6 +129,7 @@ class FtpFileSystemProvider(
     }.getOrDefault(false)
 
     override suspend fun openInputStream(uri: String): InputStream = withContext(Dispatchers.IO) {
+        // Data streams use a dedicated short-lived client so concurrent transfers never clobber the pooled control socket.
         val path = VfsUri.parse(uri).path
         val client = connectNewClient()
         val raw = client.retrieveFileStream(path)

@@ -23,31 +23,46 @@ class UnixStatParserTest {
     }
 
     @Test
-    fun parsesStatAndLsLines() {
-        val statLine = "644|0|0|1024|1700000000|regular file|/system/build.prop|'/system/build.prop'"
-        val meta = UnixStatParser.parseStatLine(statLine)
-        assertNotNull(meta)
-        assertEquals("build.prop", meta!!.name)
-        assertEquals(0x1A4, meta.octalMode)
-        assertEquals("-rw-r--r--", meta.permissionsDisplay)
-        assertEquals(0, meta.uid)
-        assertEquals(0, meta.gid)
-        assertEquals(1024L, meta.size)
-        assertEquals(1700000000_000L, meta.lastModifiedMillis)
-        assertNull(meta.symlinkTarget)
+    fun parsesSimpleAndLegacyStatLines() {
+        val simpleLine = "644|0|0|1024|1700000000|regular file|/system/build.prop"
+        val simpleMeta = UnixStatParser.parseSimpleStatLine(simpleLine)
+        assertNotNull(simpleMeta)
+        assertEquals("build.prop", simpleMeta!!.name)
+        assertEquals(0x1A4, simpleMeta.octalMode)
+        assertEquals("-rw-r--r--", simpleMeta.permissionsDisplay)
+        assertEquals(1024L, simpleMeta.size)
+        assertEquals(1700000000_000L, simpleMeta.lastModifiedMillis)
 
         val linkLine = "777|0|0|11|1700000000|symbolic link|/bin|'/bin' -> '/system/bin'"
         val linkMeta = UnixStatParser.parseStatLine(linkLine)
         assertNotNull(linkMeta)
         assertEquals("/system/bin", linkMeta!!.symlinkTarget)
         assertEquals('l', linkMeta.permissionsDisplay.first())
+    }
 
-        val lsLine = "drwxr-xr-x 2 0 0 4096 2026-01-01 12:00 vendor"
-        val lsMeta = UnixStatParser.parseLsLine(lsLine)
-        assertNotNull(lsMeta)
-        assertEquals("vendor", lsMeta!!.name)
-        assertTrue(lsMeta.isDirectory)
-        assertEquals(0x1ED, lsMeta.octalMode)
+    @Test
+    fun parsesToyboxLsLanFullTimeAndSpaces() {
+        val fullTime = "drwxrws--- 5 10234 9997 4096 2026-12-20 08:15:30.123456789 +0000 com.example.my app"
+        val meta = UnixStatParser.parseLsLine(fullTime)
+        assertNotNull(meta)
+        assertEquals("com.example.my app", meta!!.name)
+        assertTrue(meta.isDirectory)
+        assertEquals(10234, meta.uid)
+        assertEquals(9997, meta.gid)
+        assertTrue(meta.lastModifiedMillis > 0L)
+
+        val symlink = "lrwxrwxrwx 1 0 0 11 2026-01-01 12:00 bin -> /system/bin"
+        val symMeta = UnixStatParser.parseLsLine(symlink)
+        assertNotNull(symMeta)
+        assertEquals("bin", symMeta!!.name)
+        assertEquals("/system/bin", symMeta.symlinkTarget)
+
+        val classic = "-rw-r--r-- 1 root root 512 Dec 20 12:30 readme file.txt"
+        val classicMeta = UnixStatParser.parseLsLine(classic)
+        assertNotNull(classicMeta)
+        assertEquals("readme file.txt", classicMeta!!.name)
+        assertEquals(512L, classicMeta.size)
+        assertNull(classicMeta.symlinkTarget)
     }
 
     @Test

@@ -8,13 +8,18 @@ import dev.arcpane.files.vfs.ProviderCapabilities
 import dev.arcpane.files.vfs.VfsUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Base64
 
 /**
- * Root-privileged FileSystemProvider backed by libsu FileSystemManager + shell stat metadata.
+ * Root-privileged FileSystemProvider supporting Android 11–15 Android/data & Android/obb
+ * by transparently resolving restricted FUSE paths to /data/media/<userId>/... via root shell
+ * and falling back gracefully across `ls -lan --full-time`, `ls -lan`, and libsu FileSystemManager.
  */
 class RootFileSystemProvider(
     private val rootShell: RootShellManager
@@ -30,59 +35,99 @@ class RootFileSystemProvider(
         requiresStagingForEditor = true
     )
 
-    override suspend fun list(uri: String): List<FileNode> = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val q = UnixStatParser.shellQuote(path)
+    private suspend fun resolveEffectivePath(vfsPath: String): String {
+        val norm = VfsUri.normalizePath(vfsPath)
+        if (RootPathResolver.isAndroidRestrictedPath(norm)) {
+            val mapped = RootPathResolver.toDataMediaPath(norm)
+            if (mapped != null) {
+                val qMapped = UnixStatParser.shellQuote(mapped)
+                if (rootShell.exec("test -e $qMapped || test -L $qMapped").isSuccess) {
+                    return mapped
+                }
+            }
+        }
+        return norm
+    }
 
-        // Prefer stat for exact octal mode, uid/gid, epoch mtime, and symlink targets.
-        val statCmd = "find $q -mindepth 1 -maxdepth 1 -exec stat -c '%a|%u|%g|%s|%Y|%F|%n|%N' {} +"
-        val statRes = rootShell.exec(statCmd)
-        if (statRes.isSuccess) {
-            val parsed = statRes.out.mapNotNull { UnixStatParser.parseStatLine(it) }
-            if (parsed.isNotEmpty() || statRes.out.isEmpty()) {
-                return@withContext parsed.map { meta ->
-                    val childPath = VfsUri.joinPath(path, meta.name)
-                    FileNode(
-                        uri = VfsUri.root(childPath),
-                        path = childPath,
-                        name = meta.name,
-                        isDirectory = meta.isDirectory,
-                        size = meta.size,
-                        lastModified = meta.lastModifiedMillis,
-                        unixMode = meta.octalMode,
-                        permissionsDisplay = meta.permissionsDisplay,
-                        uid = meta.uid,
-                        gid = meta.gid,
-                        symlinkTarget = meta.symlinkTarget,
-                        mimeType = MimeTypeResolver.resolve(meta.name, meta.isDirectory),
-                        scheme = FileScheme.ROOT,
-                        isReadOnly = false
-                    )
+    override suspend fun list(uri: String): List<FileNode> = withContext(Dispatchers.IO) {
+        val vfsPath = VfsUri.parse(uri).path
+        val effPath = resolveEffectivePath(vfsPath)
+        val dirArg = if (effPath == "/") "/" else "${effPath.trimEnd('/')}/"
+        val qDir = UnixStatParser.shellQuote(dirArg)
+
+        // Tier 1: toybox/coreutils ls -lan --full-time (trailing slash dereferences symlinked roots)
+        val fullTimeRes = rootShell.exec("ls -lan --full-time $qDir 2>/dev/null")
+        val fullTimeParsed = if (fullTimeRes.isSuccess) {
+            fullTimeRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
+        } else emptyList()
+
+        val rawMetas = when {
+            fullTimeRes.isSuccess && (fullTimeParsed.isNotEmpty() || fullTimeRes.out.none { it.startsWith("-") || it.startsWith("d") || it.startsWith("l") }) -> {
+                fullTimeParsed
+            }
+            else -> {
+                // Tier 2: universal ls -lan fallback
+                val lsRes = rootShell.exec("ls -lan $qDir")
+                if (lsRes.isSuccess) {
+                    lsRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
+                } else {
+                    // Tier 3: libsu FileSystemManager fallback
+                    val fsFallback = runCatching {
+                        val fs = rootShell.ensureFileSystemManager()
+                        val extDir = fs.getFile(effPath)
+                        val children = extDir.listFiles() ?: return@runCatching null
+                        children.map { f ->
+                            val isDir = f.isDirectory
+                            val childPath = VfsUri.joinPath(vfsPath, f.name)
+                            FileNode(
+                                uri = VfsUri.root(childPath),
+                                path = childPath,
+                                name = f.name,
+                                isDirectory = isDir,
+                                size = if (isDir) 0L else f.length(),
+                                lastModified = f.lastModified(),
+                                mimeType = MimeTypeResolver.resolve(f.name, isDir),
+                                scheme = FileScheme.ROOT,
+                                isReadOnly = false
+                            )
+                        }
+                    }.getOrNull()
+                    if (fsFallback != null) return@withContext fsFallback
+
+                    val err = lsRes.err.joinToString("\n").ifBlank { lsRes.out.joinToString("\n") }
+                    throw IOException(friendlyError("list $vfsPath", err))
                 }
             }
         }
 
-        // Fallback to ls -la for older toybox/busybox environments
-        val lsRes = rootShell.exec("ls -la $q")
-        if (!lsRes.isSuccess) {
-            val err = lsRes.err.joinToString("\n").ifBlank { lsRes.out.joinToString("\n") }
-            throw IOException(friendlyError("list $path", err))
+        // Resolve which symlinks point to directories in one fast shell command
+        val symlinkNames = rawMetas.filter { it.symlinkTarget != null }.map { it.name }
+        val dirSymlinks = if (symlinkNames.isNotEmpty()) {
+            val checkScript = symlinkNames.joinToString("; ") { name ->
+                val childEff = UnixStatParser.shellQuote(VfsUri.joinPath(effPath, name))
+                "test -d $childEff && echo ${UnixStatParser.shellQuote(name)}"
+            }
+            rootShell.exec(checkScript).out.map { it.trim() }.toSet()
+        } else {
+            emptySet()
         }
-        lsRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }.map { meta ->
-            val childPath = VfsUri.joinPath(path, meta.name)
+
+        rawMetas.map { meta ->
+            val childPath = VfsUri.joinPath(vfsPath, meta.name)
+            val isDir = meta.isDirectory || meta.name in dirSymlinks
             FileNode(
                 uri = VfsUri.root(childPath),
                 path = childPath,
                 name = meta.name,
-                isDirectory = meta.isDirectory,
-                size = meta.size,
+                isDirectory = isDir,
+                size = if (isDir) 0L else meta.size,
                 lastModified = meta.lastModifiedMillis,
                 unixMode = meta.octalMode,
                 permissionsDisplay = meta.permissionsDisplay,
                 uid = meta.uid,
                 gid = meta.gid,
                 symlinkTarget = meta.symlinkTarget,
-                mimeType = MimeTypeResolver.resolve(meta.name, meta.isDirectory),
+                mimeType = MimeTypeResolver.resolve(meta.name, isDir),
                 scheme = FileScheme.ROOT,
                 isReadOnly = false
             )
@@ -90,37 +135,71 @@ class RootFileSystemProvider(
     }
 
     override suspend fun stat(uri: String): FileNode = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val q = UnixStatParser.shellQuote(path)
-        val res = rootShell.exec("stat -c '%a|%u|%g|%s|%Y|%F|%n|%N' $q")
-        val meta = res.out.firstOrNull()?.let { UnixStatParser.parseStatLine(it) }
+        val vfsPath = VfsUri.parse(uri).path
+        val effPath = resolveEffectivePath(vfsPath)
+        val q = UnixStatParser.shellQuote(effPath)
+
+        val statRes = rootShell.exec("stat -c '%a|%u|%g|%s|%Y|%F|%n' $q 2>/dev/null")
+        val rawLine = statRes.out.firstOrNull()
+        val symlinkTarget = if (rawLine != null && rawLine.lowercase().contains("symbolic link")) {
+            rootShell.exec("readlink $q 2>/dev/null").out.firstOrNull()?.trim()
+        } else null
+
+        val meta = rawLine?.let { UnixStatParser.parseSimpleStatLine(it, symlinkTarget) }
         if (meta != null) {
+            val isDir = meta.isDirectory || (symlinkTarget != null && rootShell.exec("test -d $q").isSuccess)
+            val displayName = vfsPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
             return@withContext FileNode(
-                uri = VfsUri.root(path),
-                path = path,
-                name = path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" },
-                isDirectory = meta.isDirectory,
-                size = meta.size,
+                uri = VfsUri.root(vfsPath),
+                path = vfsPath,
+                name = displayName,
+                isDirectory = isDir,
+                size = if (isDir) 0L else meta.size,
                 lastModified = meta.lastModifiedMillis,
                 unixMode = meta.octalMode,
                 permissionsDisplay = meta.permissionsDisplay,
                 uid = meta.uid,
                 gid = meta.gid,
                 symlinkTarget = meta.symlinkTarget,
-                mimeType = MimeTypeResolver.resolve(meta.name, meta.isDirectory),
+                mimeType = MimeTypeResolver.resolve(displayName, isDir),
                 scheme = FileScheme.ROOT,
                 isReadOnly = false
             )
         }
 
+        // Fallback to ls -land
+        val lsRes = rootShell.exec("ls -land $q 2>/dev/null")
+        val lsMeta = lsRes.out.firstOrNull()?.let { UnixStatParser.parseLsLine(it) }
+        if (lsMeta != null) {
+            val displayName = vfsPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
+            val isDir = lsMeta.isDirectory || (lsMeta.symlinkTarget != null && rootShell.exec("test -d $q").isSuccess)
+            return@withContext FileNode(
+                uri = VfsUri.root(vfsPath),
+                path = vfsPath,
+                name = displayName,
+                isDirectory = isDir,
+                size = if (isDir) 0L else lsMeta.size,
+                lastModified = lsMeta.lastModifiedMillis,
+                unixMode = lsMeta.octalMode,
+                permissionsDisplay = lsMeta.permissionsDisplay,
+                uid = lsMeta.uid,
+                gid = lsMeta.gid,
+                symlinkTarget = lsMeta.symlinkTarget,
+                mimeType = MimeTypeResolver.resolve(displayName, isDir),
+                scheme = FileScheme.ROOT,
+                isReadOnly = false
+            )
+        }
+
+        // Fallback to libsu FileSystemManager
         val fs = rootShell.ensureFileSystemManager()
-        val extFile = fs.getFile(path)
-        if (!extFile.exists()) throw FileNotFoundException("Root path not found: $path")
+        val extFile = fs.getFile(effPath)
+        if (!extFile.exists()) throw FileNotFoundException("Root path not found: $vfsPath")
         val isDir = extFile.isDirectory
-        val name = extFile.name.ifEmpty { "/" }
+        val name = vfsPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
         FileNode(
-            uri = VfsUri.root(path),
-            path = path,
+            uri = VfsUri.root(vfsPath),
+            path = vfsPath,
             name = name,
             isDirectory = isDir,
             size = if (isDir) 0L else extFile.length(),
@@ -132,84 +211,112 @@ class RootFileSystemProvider(
     }
 
     override suspend fun exists(uri: String): Boolean = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val q = UnixStatParser.shellQuote(path)
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        val q = UnixStatParser.shellQuote(effPath)
         rootShell.exec("test -e $q || test -L $q").isSuccess
     }
 
     override suspend fun openInputStream(uri: String): InputStream = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val fs = rootShell.ensureFileSystemManager()
-        val extFile = fs.getFile(path)
-        if (!extFile.exists()) throw FileNotFoundException("Root file not found: $path")
-        extFile.newInputStream()
+        val vfsPath = VfsUri.parse(uri).path
+        val effPath = resolveEffectivePath(vfsPath)
+        runCatching {
+            val fs = rootShell.ensureFileSystemManager()
+            val extFile = fs.getFile(effPath)
+            if (!extFile.exists()) throw FileNotFoundException("Root file not found: $vfsPath")
+            extFile.newInputStream()
+        }.getOrElse {
+            // Shell base64 fallback for restricted SELinux / KernelSU environments
+            val q = UnixStatParser.shellQuote(effPath)
+            val res = rootShell.exec("base64 -w0 $q 2>/dev/null || base64 $q")
+            if (!res.isSuccess) {
+                throw IOException(friendlyError("read $vfsPath", res.err.joinToString("\n")))
+            }
+            val joined = res.out.joinToString("").trim()
+            val bytes = Base64.getDecoder().decode(joined)
+            ByteArrayInputStream(bytes)
+        }
     }
 
     override suspend fun openOutputStream(uri: String, append: Boolean): OutputStream =
         withContext(Dispatchers.IO) {
-            val path = VfsUri.parse(uri).path
-            val fs = rootShell.ensureFileSystemManager()
-            val extFile = fs.getFile(path)
+            val vfsPath = VfsUri.parse(uri).path
+            val effPath = resolveEffectivePath(vfsPath)
             try {
+                val fs = rootShell.ensureFileSystemManager()
+                val extFile = fs.getFile(effPath)
                 extFile.newOutputStream(append)
-            } catch (e: IOException) {
-                throw IOException(friendlyError("write $path", e.message), e)
+            } catch (_: Throwable) {
+                // Fallback buffering output stream piped through su on close()
+                val q = UnixStatParser.shellQuote(effPath)
+                val redirect = if (append) ">>" else ">"
+                object : ByteArrayOutputStream() {
+                    override fun close() {
+                        super.close()
+                        val b64 = Base64.getEncoder().encodeToString(toByteArray())
+                        val res = com.topjohnwu.superuser.Shell.cmd(
+                            "printf '%s' '$b64' | base64 -d $redirect $q"
+                        ).exec()
+                        if (!res.isSuccess) {
+                            throw IOException(friendlyError("write $vfsPath", res.err.joinToString("\n")))
+                        }
+                    }
+                }
             }
         }
 
     override suspend fun createDirectory(uri: String): FileNode = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val res = rootShell.exec("mkdir -p ${UnixStatParser.shellQuote(path)}")
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        val res = rootShell.exec("mkdir -p ${UnixStatParser.shellQuote(effPath)}")
         if (!res.isSuccess) {
-            throw IOException(friendlyError("mkdir $path", res.err.joinToString("\n")))
+            throw IOException(friendlyError("mkdir $effPath", res.err.joinToString("\n")))
         }
         stat(uri)
     }
 
     override suspend fun createFile(uri: String): FileNode = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val res = rootShell.exec("touch ${UnixStatParser.shellQuote(path)}")
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        val res = rootShell.exec("touch ${UnixStatParser.shellQuote(effPath)}")
         if (!res.isSuccess) {
-            throw IOException(friendlyError("create file $path", res.err.joinToString("\n")))
+            throw IOException(friendlyError("create file $effPath", res.err.joinToString("\n")))
         }
         stat(uri)
     }
 
     override suspend fun delete(uri: String, recursive: Boolean) = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
         val flag = if (recursive) "-rf" else "-f"
-        val res = rootShell.exec("rm $flag ${UnixStatParser.shellQuote(path)}")
+        val res = rootShell.exec("rm $flag ${UnixStatParser.shellQuote(effPath)}")
         if (!res.isSuccess) {
-            throw IOException(friendlyError("delete $path", res.err.joinToString("\n")))
+            throw IOException(friendlyError("delete $effPath", res.err.joinToString("\n")))
         }
     }
 
     override suspend fun rename(uri: String, newName: String): FileNode = withContext(Dispatchers.IO) {
-        val oldPath = VfsUri.parse(uri).path
+        val oldEff = resolveEffectivePath(VfsUri.parse(uri).path)
         val newUri = VfsUri.replaceName(uri, newName)
-        val newPath = VfsUri.parse(newUri).path
+        val newEff = resolveEffectivePath(VfsUri.parse(newUri).path)
         val res = rootShell.exec(
-            "mv ${UnixStatParser.shellQuote(oldPath)} ${UnixStatParser.shellQuote(newPath)}"
+            "mv ${UnixStatParser.shellQuote(oldEff)} ${UnixStatParser.shellQuote(newEff)}"
         )
         if (!res.isSuccess) {
-            throw IOException(friendlyError("rename $oldPath", res.err.joinToString("\n")))
+            throw IOException(friendlyError("rename $oldEff", res.err.joinToString("\n")))
         }
         stat(newUri)
     }
 
     override suspend fun chmod(uri: String, octalMode: Int): Boolean {
-        val path = VfsUri.parse(uri).path
-        return rootShell.chmod(path, octalMode)
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        return rootShell.chmod(effPath, octalMode)
     }
 
     override suspend fun chown(uri: String, uid: Int, gid: Int): Boolean {
-        val path = VfsUri.parse(uri).path
-        return rootShell.chown(path, uid, gid)
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        return rootShell.chown(effPath, uid, gid)
     }
 
     override suspend fun calculateDirectorySize(uri: String): Long = withContext(Dispatchers.IO) {
-        val path = VfsUri.parse(uri).path
-        val res = rootShell.exec("du -sb ${UnixStatParser.shellQuote(path)} 2>/dev/null")
+        val effPath = resolveEffectivePath(VfsUri.parse(uri).path)
+        val res = rootShell.exec("du -sb ${UnixStatParser.shellQuote(effPath)} 2>/dev/null")
         val firstToken = res.out.firstOrNull()?.trim()?.split(Regex("\\s+"))?.firstOrNull()
         firstToken?.toLongOrNull() ?: 0L
     }
