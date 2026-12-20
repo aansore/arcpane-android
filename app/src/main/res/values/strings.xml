@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArcPane</string>
+    <string name="transfer_channel_name">File Transfers</string>
+    <string name="transfer_channel_desc">Shows progress for active ArcPane file operations</string>
+</resources>
