@@ -1,0 +1,798 @@
+package dev.arcpane.files.ui.explorer
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.arcpane.files.data.AppPreferences
+import dev.arcpane.files.data.BookmarkEntry
+import dev.arcpane.files.data.ExternalMimeCategory
+import dev.arcpane.files.data.ExternalOpenBridge
+import dev.arcpane.files.data.PreferencesRepository
+import dev.arcpane.files.data.RemoteConnectionRepository
+import dev.arcpane.files.data.SortField
+import dev.arcpane.files.data.ThemeMode
+import dev.arcpane.files.transfer.ConflictAction
+import dev.arcpane.files.transfer.ConflictDecision
+import dev.arcpane.files.transfer.ConflictRequest
+import dev.arcpane.files.transfer.TransferEngine
+import dev.arcpane.files.transfer.TransferOperation
+import dev.arcpane.files.transfer.TransferService
+import dev.arcpane.files.transfer.TransferTask
+import dev.arcpane.files.vfs.FileNode
+import dev.arcpane.files.vfs.FileScheme
+import dev.arcpane.files.vfs.MimeTypeResolver
+import dev.arcpane.files.vfs.VfsRegistry
+import dev.arcpane.files.vfs.VfsUri
+import dev.arcpane.files.vfs.archive.ArchiveFileSystemProvider
+import dev.arcpane.files.vfs.archive.ArchiveOperations
+import dev.arcpane.files.vfs.archive.ArchivePasswordRequiredException
+import dev.arcpane.files.vfs.archive.ZipCompressionPreset
+import dev.arcpane.files.vfs.remote.ConnectionTestResult
+import dev.arcpane.files.vfs.remote.RemoteConnection
+import dev.arcpane.files.vfs.remote.RemoteConnectionTester
+import dev.arcpane.files.vfs.root.RootShellManager
+import dev.arcpane.files.vfs.root.RootStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class ActiveConflictPrompt(
+    val request: ConflictRequest,
+    val deferred: CompletableDeferred<ConflictDecision>
+)
+
+data class PasswordPromptState(
+    val containerUri: String,
+    val targetDirUri: String?,
+    val selectedInnerPaths: List<String>?,
+    val purpose: String, // "browse" | "extract_all" | "extract_selected"
+    val paneId: PaneId
+)
+
+data class ExplorerUiState(
+    val preferences: AppPreferences = AppPreferences(),
+    val leftPane: PaneState = PaneState(PaneId.LEFT, VfsUri.local(defaultStoragePath())),
+    val rightPane: PaneState = PaneState(PaneId.RIGHT, VfsUri.local(defaultStoragePath())),
+    val activePane: PaneId = PaneId.LEFT,
+    val rootStatus: RootStatus = RootStatus.UNKNOWN,
+    val connections: List<RemoteConnection> = emptyList(),
+    val transferTasks: List<TransferTask> = emptyList(),
+    val showTransferSheet: Boolean = false,
+    val conflictPrompt: ActiveConflictPrompt? = null,
+    val passwordPrompt: PasswordPromptState? = null,
+    val propertyNode: FileNode? = null,
+    val propertyCalculatedSize: Long? = null,
+    val chmodNode: FileNode? = null,
+    val openWithNode: FileNode? = null,
+    val showStoragePermissionBanner: Boolean = false,
+    val testResult: ConnectionTestResult? = null,
+    val isTestingConnection: Boolean = false,
+    val message: String? = null
+) {
+    val activePaneState: PaneState
+        get() = if (activePane == PaneId.LEFT) leftPane else rightPane
+
+    val otherPaneState: PaneState
+        get() = if (activePane == PaneId.LEFT) rightPane else leftPane
+
+    companion object {
+        fun defaultStoragePath(): String {
+            return runCatching {
+                Environment.getExternalStorageDirectory()?.absolutePath
+            }.getOrNull() ?: "/storage/emulated/0"
+        }
+    }
+}
+
+class ExplorerViewModel(
+    private val context: Context,
+    private val vfsRegistry: VfsRegistry,
+    private val archiveProvider: ArchiveFileSystemProvider,
+    private val rootShell: RootShellManager,
+    private val transferEngine: TransferEngine,
+    private val prefsRepo: PreferencesRepository,
+    private val connectionRepo: RemoteConnectionRepository,
+    private val externalOpenBridge: ExternalOpenBridge
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(ExplorerUiState())
+    val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            connectionRepo.load()
+            val initialPrefs = prefsRepo.preferences.first()
+            val defaultUri = VfsUri.local(ExplorerUiState.defaultStoragePath())
+            val leftStart = initialPrefs.leftPaneUri.ifBlank { defaultUri }
+            val rightStart = initialPrefs.rightPaneUri.ifBlank { defaultUri }
+
+            _uiState.update {
+                it.copy(
+                    preferences = initialPrefs,
+                    leftPane = it.leftPane.copy(
+                        currentUri = leftStart,
+                        sortField = initialPrefs.leftSortField,
+                        sortAscending = initialPrefs.leftSortAsc
+                    ),
+                    rightPane = it.rightPane.copy(
+                        currentUri = rightStart,
+                        sortField = initialPrefs.rightSortField,
+                        sortAscending = initialPrefs.rightSortAsc
+                    ),
+                    showStoragePermissionBanner = !hasFullStoragePermission()
+                )
+            }
+
+            refreshPane(PaneId.LEFT)
+            refreshPane(PaneId.RIGHT)
+        }
+
+        // Silent root detection on startup
+        viewModelScope.launch {
+            rootShell.probeRoot()
+        }
+
+        viewModelScope.launch {
+            rootShell.status.collect { status ->
+                _uiState.update { it.copy(rootStatus = status) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefsRepo.preferences.collect { prefs ->
+                _uiState.update { it.copy(preferences = prefs) }
+            }
+        }
+
+        viewModelScope.launch {
+            connectionRepo.connections.collect { list ->
+                _uiState.update { it.copy(connections = list) }
+            }
+        }
+
+        viewModelScope.launch {
+            transferEngine.tasks.collect { tasks ->
+                _uiState.update { it.copy(transferTasks = tasks) }
+            }
+        }
+    }
+
+    fun refreshStoragePermissionState() {
+        val granted = hasFullStoragePermission()
+        _uiState.update { it.copy(showStoragePermissionBanner = !granted) }
+        if (granted) {
+            refreshPane(PaneId.LEFT)
+            refreshPane(PaneId.RIGHT)
+        }
+    }
+
+    fun hasFullStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    fun setActivePane(paneId: PaneId) {
+        _uiState.update { it.copy(activePane = paneId) }
+    }
+
+    fun toggleDualPane() {
+        viewModelScope.launch {
+            prefsRepo.setDualPane(!_uiState.value.preferences.isDualPane)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
+    }
+
+    fun toggleShowHidden() {
+        viewModelScope.launch {
+            prefsRepo.setShowHiddenFiles(!_uiState.value.preferences.showHiddenFiles)
+        }
+    }
+
+    fun toggleRootMode() {
+        viewModelScope.launch {
+            val wantRoot = !_uiState.value.preferences.rootEnabled
+            if (wantRoot) {
+                val ok = rootShell.probeRoot()
+                if (ok) {
+                    prefsRepo.setRootEnabled(true)
+                    toast("Root access enabled")
+                } else {
+                    prefsRepo.setRootEnabled(false)
+                    toast("Root access unavailable on this device")
+                }
+            } else {
+                prefsRepo.setRootEnabled(false)
+                toast("Root mode disabled")
+            }
+        }
+    }
+
+    fun navigateTo(paneId: PaneId, targetUri: String, pushHistory: Boolean = true) {
+        val pane = getPane(paneId)
+        val nextStack = if (pushHistory && pane.currentUri != targetUri) {
+            (pane.backStack + pane.currentUri).takeLast(64)
+        } else {
+            pane.backStack
+        }
+        updatePane(paneId) {
+            it.copy(
+                currentUri = targetUri,
+                selectedUris = emptySet(),
+                lastSelectedUri = null,
+                searchQuery = "",
+                backStack = nextStack
+            )
+        }
+        persistPane(paneId)
+        refreshPane(paneId)
+    }
+
+    fun navigateBack(paneId: PaneId): Boolean {
+        val pane = getPane(paneId)
+        if (pane.isSelectionMode) {
+            clearSelection(paneId)
+            return true
+        }
+        if (pane.searchQuery.isNotEmpty()) {
+            updateSearch(paneId, "")
+            return true
+        }
+        if (pane.backStack.isNotEmpty()) {
+            val prev = pane.backStack.last()
+            val remaining = pane.backStack.dropLast(1)
+            updatePane(paneId) {
+                it.copy(
+                    currentUri = prev,
+                    backStack = remaining,
+                    selectedUris = emptySet(),
+                    lastSelectedUri = null
+                )
+            }
+            persistPane(paneId)
+            refreshPane(paneId)
+            return true
+        }
+        val parent = VfsUri.parent(pane.currentUri) ?: return false
+        navigateTo(paneId, parent, pushHistory = false)
+        return true
+    }
+
+    fun navigateUp(paneId: PaneId) {
+        val pane = getPane(paneId)
+        val parent = VfsUri.parent(pane.currentUri) ?: return
+        navigateTo(paneId, parent, pushHistory = true)
+    }
+
+    fun refreshPane(paneId: PaneId) {
+        val uri = getPane(paneId).currentUri
+        updatePane(paneId) { it.copy(isLoading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val provider = vfsRegistry.providerForUri(uri)
+                val entries = provider.list(uri)
+                updatePane(paneId) {
+                    it.copy(entries = entries, isLoading = false, error = null)
+                }
+            } catch (_: ArchivePasswordRequiredException) {
+                val parsed = VfsUri.parse(uri)
+                updatePane(paneId) { it.copy(isLoading = false, error = "Archive password required") }
+                _uiState.update {
+                    it.copy(
+                        passwordPrompt = PasswordPromptState(
+                            containerUri = parsed.archiveContainerUri ?: uri,
+                            targetDirUri = null,
+                            selectedInnerPaths = null,
+                            purpose = "browse",
+                            paneId = paneId
+                        )
+                    )
+                }
+            } catch (e: Throwable) {
+                updatePane(paneId) {
+                    it.copy(
+                        isLoading = false,
+                        error = e.message ?: "Unable to read directory"
+                    )
+                }
+            }
+        }
+    }
+
+    fun onEntryClick(
+        paneId: PaneId,
+        node: FileNode,
+        onOpenTextEditor: (String, Boolean) -> Unit,
+        onOpenHexEditor: (String, Boolean) -> Unit
+    ) {
+        setActivePane(paneId)
+        val pane = getPane(paneId)
+        if (pane.isSelectionMode) {
+            toggleSelection(paneId, node.uri)
+            return
+        }
+        if (node.isDirectory) {
+            navigateTo(paneId, node.uri)
+            return
+        }
+        if (node.scheme != FileScheme.ARCHIVE && MimeTypeResolver.isBrowseableArchive(node.name)) {
+            navigateTo(paneId, VfsUri.archive(node.uri, "/"))
+            return
+        }
+        if (MimeTypeResolver.isLikelyText(node)) {
+            onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+        } else if (node.extension in setOf("so", "bin", "dex", "img", "elf", "dat")) {
+            onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+        } else {
+            _uiState.update { it.copy(openWithNode = node) }
+        }
+    }
+
+    fun openExternal(node: FileNode, category: ExternalMimeCategory) {
+        _uiState.update { it.copy(openWithNode = null) }
+        viewModelScope.launch {
+            try {
+                val intent = externalOpenBridge.buildViewIntent(node, category)
+                context.startActivity(Intent.createChooser(intent, "Open ${node.name}").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (e: Throwable) {
+                toast("No app found or open failed: ${e.message}")
+            }
+        }
+    }
+
+    fun dismissOpenWith() {
+        _uiState.update { it.copy(openWithNode = null) }
+    }
+
+    fun toggleSelection(paneId: PaneId, uri: String) {
+        updatePane(paneId) { pane ->
+            val next = if (uri in pane.selectedUris) pane.selectedUris - uri else pane.selectedUris + uri
+            pane.copy(selectedUris = next, lastSelectedUri = uri)
+        }
+    }
+
+    fun selectAll(paneId: PaneId) {
+        val visible = visibleEntries(paneId)
+        updatePane(paneId) { it.copy(selectedUris = ExplorerLogic.selectAll(visible)) }
+    }
+
+    fun invertSelection(paneId: PaneId) {
+        val visible = visibleEntries(paneId)
+        updatePane(paneId) { it.copy(selectedUris = ExplorerLogic.invertSelection(visible, it.selectedUris)) }
+    }
+
+    fun rangeSelectTo(paneId: PaneId, targetUri: String) {
+        val pane = getPane(paneId)
+        val visible = visibleEntries(paneId)
+        updatePane(paneId) {
+            it.copy(
+                selectedUris = ExplorerLogic.rangeSelect(visible, pane.lastSelectedUri, targetUri, pane.selectedUris),
+                lastSelectedUri = targetUri
+            )
+        }
+    }
+
+    fun clearSelection(paneId: PaneId) {
+        updatePane(paneId) { it.copy(selectedUris = emptySet(), lastSelectedUri = null) }
+    }
+
+    fun updateSearch(paneId: PaneId, query: String) {
+        updatePane(paneId) { it.copy(searchQuery = query) }
+    }
+
+    fun setSort(paneId: PaneId, field: SortField, ascending: Boolean) {
+        updatePane(paneId) { it.copy(sortField = field, sortAscending = ascending) }
+        persistPane(paneId)
+    }
+
+    fun syncOtherPaneToActive() {
+        val active = _uiState.value.activePaneState
+        val otherId = if (_uiState.value.activePane == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
+        navigateTo(otherId, active.currentUri)
+        toast("Synced other pane")
+    }
+
+    fun swapPanes() {
+        val left = _uiState.value.leftPane
+        val right = _uiState.value.rightPane
+        _uiState.update {
+            it.copy(
+                leftPane = left.copy(currentUri = right.currentUri, selectedUris = emptySet()),
+                rightPane = right.copy(currentUri = left.currentUri, selectedUris = emptySet())
+            )
+        }
+        persistPane(PaneId.LEFT)
+        persistPane(PaneId.RIGHT)
+        refreshPane(PaneId.LEFT)
+        refreshPane(PaneId.RIGHT)
+    }
+
+    fun copySelectedToOtherPane() {
+        val srcPane = _uiState.value.activePaneState
+        val dstPane = _uiState.value.otherPaneState
+        val selected = srcPane.entries.filter { it.uri in srcPane.selectedUris }
+        if (selected.isEmpty()) {
+            toast("Select items first")
+            return
+        }
+        TransferService.ensureStarted(context)
+        transferEngine.enqueueCopy(
+            sources = selected,
+            destinationDirUri = dstPane.currentUri,
+            conflictResolver = { req -> awaitConflictDecision(req) },
+            onFinished = {
+                refreshPane(dstPane.id)
+            }
+        )
+        clearSelection(srcPane.id)
+        _uiState.update { it.copy(showTransferSheet = true) }
+    }
+
+    fun moveSelectedToOtherPane() {
+        val srcPane = _uiState.value.activePaneState
+        val dstPane = _uiState.value.otherPaneState
+        val selected = srcPane.entries.filter { it.uri in srcPane.selectedUris }
+        if (selected.isEmpty()) {
+            toast("Select items first")
+            return
+        }
+        TransferService.ensureStarted(context)
+        transferEngine.enqueueMove(
+            sources = selected,
+            destinationDirUri = dstPane.currentUri,
+            conflictResolver = { req -> awaitConflictDecision(req) },
+            onFinished = {
+                refreshPane(srcPane.id)
+                refreshPane(dstPane.id)
+            }
+        )
+        clearSelection(srcPane.id)
+        _uiState.update { it.copy(showTransferSheet = true) }
+    }
+
+    fun deleteSelected(paneId: PaneId = _uiState.value.activePane) {
+        val pane = getPane(paneId)
+        val targets = pane.entries.filter { it.uri in pane.selectedUris }
+        if (targets.isEmpty()) return
+        TransferService.ensureStarted(context)
+        transferEngine.enqueueDelete(
+            targets = targets,
+            onFinished = { refreshPane(paneId) }
+        )
+        clearSelection(paneId)
+        _uiState.update { it.copy(showTransferSheet = true) }
+    }
+
+    fun createFolder(paneId: PaneId, name: String) {
+        if (name.isBlank()) return
+        val parent = getPane(paneId).currentUri
+        viewModelScope.launch {
+            runCatching {
+                vfsRegistry.providerForUri(parent).createDirectory(VfsUri.child(parent, name.trim()))
+            }.onSuccess {
+                refreshPane(paneId)
+            }.onFailure {
+                toast("Create folder failed: ${it.message}")
+            }
+        }
+    }
+
+    fun createFile(paneId: PaneId, name: String) {
+        if (name.isBlank()) return
+        val parent = getPane(paneId).currentUri
+        viewModelScope.launch {
+            runCatching {
+                vfsRegistry.providerForUri(parent).createFile(VfsUri.child(parent, name.trim()))
+            }.onSuccess {
+                refreshPane(paneId)
+            }.onFailure {
+                toast("Create file failed: ${it.message}")
+            }
+        }
+    }
+
+    fun renameNode(paneId: PaneId, node: FileNode, newName: String) {
+        if (newName.isBlank() || newName == node.name) return
+        viewModelScope.launch {
+            runCatching {
+                vfsRegistry.providerForUri(node.uri).rename(node.uri, newName.trim())
+            }.onSuccess {
+                clearSelection(paneId)
+                refreshPane(paneId)
+            }.onFailure {
+                toast("Rename failed: ${it.message}")
+            }
+        }
+    }
+
+    fun showProperties(node: FileNode) {
+        _uiState.update { it.copy(propertyNode = node, propertyCalculatedSize = if (node.isDirectory) null else node.size) }
+        if (node.isDirectory) {
+            viewModelScope.launch {
+                val calc = runCatching {
+                    vfsRegistry.providerForUri(node.uri).calculateDirectorySize(node.uri)
+                }.getOrNull()
+                _uiState.update { state ->
+                    if (state.propertyNode?.uri == node.uri) state.copy(propertyCalculatedSize = calc)
+                    else state
+                }
+            }
+        }
+    }
+
+    fun dismissProperties() {
+        _uiState.update { it.copy(propertyNode = null, propertyCalculatedSize = null) }
+    }
+
+    fun showChmod(node: FileNode) {
+        _uiState.update { it.copy(chmodNode = node) }
+    }
+
+    fun dismissChmod() {
+        _uiState.update { it.copy(chmodNode = null) }
+    }
+
+    fun applyChmod(node: FileNode, octalMode: Int) {
+        _uiState.update { it.copy(chmodNode = null) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                vfsRegistry.providerForUri(node.uri).chmod(node.uri, octalMode)
+            }.getOrDefault(false)
+            toast(if (ok) "Permissions updated to %04o".format(octalMode) else "chmod failed")
+            refreshPane(_uiState.value.activePane)
+        }
+    }
+
+    fun compressSelectedToZip(
+        zipName: String,
+        preset: ZipCompressionPreset,
+        password: String?
+    ) {
+        val activePane = _uiState.value.activePaneState
+        val selected = activePane.entries.filter { it.uri in activePane.selectedUris }
+        if (selected.isEmpty()) return
+        val normalizedName = if (zipName.endsWith(".zip", ignoreCase = true)) zipName else "$zipName.zip"
+        val destZipUri = VfsUri.child(activePane.currentUri, normalizedName)
+        TransferService.ensureStarted(context)
+        transferEngine.runManagedTask(
+            operation = TransferOperation.COMPRESS,
+            title = "Zip $normalizedName",
+            totalItems = selected.size,
+            block = { progress ->
+                ArchiveOperations.compressToZip(
+                    sourceNodes = selected,
+                    destZipUri = destZipUri,
+                    vfsRegistry = vfsRegistry,
+                    tempDir = File(context.cacheDir, "zip_work"),
+                    preset = preset,
+                    password = password?.takeIf { it.isNotEmpty() },
+                    onProgress = progress
+                )
+            },
+            onFinished = { refreshPane(activePane.id) }
+        )
+        clearSelection(activePane.id)
+        _uiState.update { it.copy(showTransferSheet = true) }
+    }
+
+    fun extractArchive(
+        archiveContainerUri: String,
+        destDirUri: String,
+        selectedInnerPaths: List<String>? = null,
+        password: String? = null
+    ) {
+        TransferService.ensureStarted(context)
+        val archiveName = VfsUri.name(archiveContainerUri)
+        val taskTitle = if (selectedInnerPaths == null) "Extract $archiveName" else "Extract ${selectedInnerPaths.size} item(s)"
+        transferEngine.runManagedTask(
+            operation = TransferOperation.EXTRACT,
+            title = taskTitle,
+            block = { progress ->
+                try {
+                    if (selectedInnerPaths == null) {
+                        ArchiveOperations.extractAll(
+                            archiveContainerUri = archiveContainerUri,
+                            destDirUri = destDirUri,
+                            archiveProvider = archiveProvider,
+                            vfsRegistry = vfsRegistry,
+                            password = password,
+                            onProgress = progress
+                        )
+                    } else {
+                        ArchiveOperations.extractSelected(
+                            archiveContainerUri = archiveContainerUri,
+                            selectedInnerPaths = selectedInnerPaths,
+                            destDirUri = destDirUri,
+                            archiveProvider = archiveProvider,
+                            vfsRegistry = vfsRegistry,
+                            password = password,
+                            onProgress = progress
+                        )
+                    }
+                } catch (_: ArchivePasswordRequiredException) {
+                    _uiState.update {
+                        it.copy(
+                            passwordPrompt = PasswordPromptState(
+                                containerUri = archiveContainerUri,
+                                targetDirUri = destDirUri,
+                                selectedInnerPaths = selectedInnerPaths,
+                                purpose = if (selectedInnerPaths == null) "extract_all" else "extract_selected",
+                                paneId = _uiState.value.activePane
+                            )
+                        )
+                    }
+                    throw IllegalStateException("Password required")
+                }
+            },
+            onFinished = {
+                refreshPane(PaneId.LEFT)
+                refreshPane(PaneId.RIGHT)
+            }
+        )
+        _uiState.update { it.copy(showTransferSheet = true) }
+    }
+
+    fun submitArchivePassword(password: String) {
+        val prompt = _uiState.value.passwordPrompt ?: return
+        _uiState.update { it.copy(passwordPrompt = null) }
+        archiveProvider.setPassword(prompt.containerUri, password)
+        when (prompt.purpose) {
+            "browse" -> refreshPane(prompt.paneId)
+            "extract_all" -> prompt.targetDirUri?.let {
+                extractArchive(prompt.containerUri, it, null, password)
+            }
+            "extract_selected" -> prompt.targetDirUri?.let {
+                extractArchive(prompt.containerUri, it, prompt.selectedInnerPaths, password)
+            }
+        }
+    }
+
+    fun dismissArchivePassword() {
+        _uiState.update { it.copy(passwordPrompt = null) }
+    }
+
+    fun resolveConflict(decision: ConflictDecision) {
+        val prompt = _uiState.value.conflictPrompt ?: return
+        _uiState.update { it.copy(conflictPrompt = null) }
+        prompt.deferred.complete(decision)
+    }
+
+    private suspend fun awaitConflictDecision(request: ConflictRequest): ConflictDecision {
+        val deferred = CompletableDeferred<ConflictDecision>()
+        _uiState.update { it.copy(conflictPrompt = ActiveConflictPrompt(request, deferred)) }
+        return deferred.await()
+    }
+
+    fun toggleTransferSheet(show: Boolean? = null) {
+        _uiState.update { it.copy(showTransferSheet = show ?: !it.showTransferSheet) }
+    }
+
+    fun cancelTransfer(taskId: String) = transferEngine.cancel(taskId)
+    fun clearFinishedTransfers() = transferEngine.clearFinished()
+
+    fun addBookmarkForActivePane() {
+        val active = _uiState.value.activePaneState
+        val title = VfsUri.name(active.currentUri).ifEmpty { active.currentUri }
+        val existing = _uiState.value.preferences.bookmarks
+        if (existing.any { it.uri == active.currentUri }) {
+            toast("Already bookmarked")
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setBookmarks(existing + BookmarkEntry(title = title, uri = active.currentUri))
+            toast("Bookmarked '$title'")
+        }
+    }
+
+    fun removeBookmark(uri: String) {
+        viewModelScope.launch {
+            prefsRepo.setBookmarks(_uiState.value.preferences.bookmarks.filterNot { it.uri == uri })
+        }
+    }
+
+    fun saveRemoteConnection(connection: RemoteConnection) {
+        viewModelScope.launch {
+            connectionRepo.upsert(connection)
+            toast("Saved '${connection.name}'")
+        }
+    }
+
+    fun deleteRemoteConnection(connectionId: String) {
+        viewModelScope.launch {
+            connectionRepo.delete(connectionId)
+            toast("Connection removed")
+        }
+    }
+
+    fun testRemoteConnection(connection: RemoteConnection) {
+        _uiState.update { it.copy(isTestingConnection = true, testResult = null) }
+        viewModelScope.launch {
+            val res = RemoteConnectionTester.test(connection)
+            _uiState.update { it.copy(isTestingConnection = false, testResult = res) }
+        }
+    }
+
+    fun clearTestResult() {
+        _uiState.update { it.copy(testResult = null) }
+    }
+
+    fun mountRemoteInActivePane(connection: RemoteConnection) {
+        navigateTo(_uiState.value.activePane, connection.rootUri())
+    }
+
+    fun clearExternalCache() {
+        val freed = externalOpenBridge.clearAllCache()
+        toast("Cleared ${ExplorerLogic.formatSize(freed)} cache")
+    }
+
+    fun saveEditorFontSize(sizeSp: Float) {
+        viewModelScope.launch { prefsRepo.setEditorFontSize(sizeSp) }
+    }
+
+    fun saveEditorWordWrap(wrap: Boolean) {
+        viewModelScope.launch { prefsRepo.setEditorWordWrap(wrap) }
+    }
+
+    fun toast(msg: String) {
+        _uiState.update { it.copy(message = msg) }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(message = null) }
+    }
+
+    fun visibleEntries(paneId: PaneId): List<FileNode> {
+        val pane = getPane(paneId)
+        return ExplorerLogic.filterAndSort(
+            entries = pane.entries,
+            showHidden = _uiState.value.preferences.showHiddenFiles,
+            query = pane.searchQuery,
+            sortField = pane.sortField,
+            ascending = pane.sortAscending
+        )
+    }
+
+    private fun getPane(paneId: PaneId): PaneState =
+        if (paneId == PaneId.LEFT) _uiState.value.leftPane else _uiState.value.rightPane
+
+    private fun updatePane(paneId: PaneId, transform: (PaneState) -> PaneState) {
+        _uiState.update { state ->
+            if (paneId == PaneId.LEFT) {
+                state.copy(leftPane = transform(state.leftPane))
+            } else {
+                state.copy(rightPane = transform(state.rightPane))
+            }
+        }
+    }
+
+    private fun persistPane(paneId: PaneId) {
+        val pane = getPane(paneId)
+        viewModelScope.launch {
+            prefsRepo.savePaneState(
+                isLeft = paneId == PaneId.LEFT,
+                uri = pane.currentUri,
+                sortField = pane.sortField,
+                ascending = pane.sortAscending
+            )
+        }
+    }
+}
