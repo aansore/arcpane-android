@@ -5,24 +5,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.BufferedWriter
-import java.io.File
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.util.UUID
-
-data class TerminalLine(
-    val id: Long,
-    val raw: String,
-    val isCommand: Boolean = false
-)
 
 data class TerminalTabState(
     val id: String,
@@ -30,24 +20,49 @@ data class TerminalTabState(
     val cwd: String,
     val isRoot: Boolean,
     val isAlive: Boolean,
-    val lines: List<TerminalLine> = emptyList(),
-    val history: List<String> = emptyList()
+    val exitCode: Int? = null,
+    val snapshot: TerminalScreenSnapshot
 )
 
 /**
- * Persistent local shell session (`sh` or `su -mm`) with live stdout/stderr streaming,
- * bounded 2,000-line scrollback, automatic CWD tracking, history, and interrupt/restart support.
+ * Interactive PTY-backed terminal session combining [PtyBackend], [ShellLaunchBuilder],
+ * and [VtTerminalEmulator]. Supports full VT100/xterm TUI apps (`vim`, `top`, `less`, `htop`),
+ * proper job control (`Ctrl+C`/`Ctrl+D`), dynamic `TIOCSWINSZ` resize, and scrollback.
  */
 class TerminalSession(
     val id: String = UUID.randomUUID().toString(),
-    initialDir: String,
-    val startAsRoot: Boolean
+    private val initialDir: String,
+    val startAsRoot: Boolean,
+    private val appFilesDir: String? = null,
+    private val backend: PtyBackend = NativePtyBackend,
+    initialRows: Int = 24,
+    initialCols: Int = 80,
+    private val startupCdDelayMs: Long = 250L
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var process: Process? = null
-    private var writer: BufferedWriter? = null
+    private val writeLock = Any()
+
+    @Volatile
+    private var handle: PtyHandle? = null
+
+    @Volatile
+    private var closing = false
+
+    @Volatile
+    private var currentRows = initialRows.coerceIn(2, 500)
+
+    @Volatile
+    private var currentCols = initialCols.coerceIn(10, 500)
+
     private var readerJob: Job? = null
-    private var nextLineId = 1L
+    private var waiterJob: Job? = null
+    private var startTimeMs = 0L
+
+    private val emulator = VtTerminalEmulator(
+        initialRows = currentRows,
+        initialCols = currentCols,
+        onDeviceResponse = { reply -> writeBytes(reply) }
+    )
 
     private val _state = MutableStateFlow(
         TerminalTabState(
@@ -55,171 +70,198 @@ class TerminalSession(
             title = if (startAsRoot) "root#" else "sh$",
             cwd = initialDir.ifBlank { "/" },
             isRoot = startAsRoot,
-            isAlive = false
+            isAlive = false,
+            exitCode = null,
+            snapshot = emulator.snapshot()
         )
     )
     val state: StateFlow<TerminalTabState> = _state.asStateFlow()
 
-    private val cwdSentinel = "__ARCPANE_CWD__:"
-
     fun start() {
-        if (process != null) return
+        if (handle != null || readerJob?.isActive == true) return
+        closing = false
         scope.launch {
-            val safeDir = File(_state.value.cwd).takeIf { it.exists() && it.isDirectory }
-                ?: File("/storage/emulated/0").takeIf { it.exists() }
-                ?: File("/")
-
-            val launched = if (startAsRoot) {
-                runCatching {
-                    ProcessBuilder("su", "-mm")
-                        .directory(safeDir)
-                        .redirectErrorStream(true)
-                        .apply {
-                            environment()["TERM"] = "xterm-256color"
-                            environment()["HOME"] = safeDir.absolutePath
-                        }
-                        .start()
-                }.getOrElse {
-                    runCatching {
-                        ProcessBuilder("su")
-                            .directory(safeDir)
-                            .redirectErrorStream(true)
-                            .start()
-                    }.getOrNull()
-                }
-            } else {
-                runCatching {
-                    ProcessBuilder("/system/bin/sh")
-                        .directory(safeDir)
-                        .redirectErrorStream(true)
-                        .apply {
-                            environment()["TERM"] = "xterm-256color"
-                            environment()["HOME"] = safeDir.absolutePath
-                        }
-                        .start()
-                }.getOrNull()
-            }
-
-            if (launched == null) {
-                appendLine("\u001B[31mFailed to launch ${if (startAsRoot) "root (su)" else "sh"} shell.\u001B[0m")
-                _state.update { it.copy(isAlive = false) }
+            if (!backend.isAvailable) {
+                val reason = backend.unavailableReason ?: "libarcpane_pty.so failed to load"
+                emulator.feedText("\u001B[31mNative PTY unavailable: $reason\u001B[0m\r\n")
+                publishState(isAlive = false)
                 return@launch
             }
 
-            process = launched
-            writer = BufferedWriter(OutputStreamWriter(launched.outputStream, Charsets.UTF_8))
-            _state.update { it.copy(isAlive = true, cwd = safeDir.absolutePath) }
+            val spec = ShellLaunchBuilder.build(
+                requestedDir = initialDir,
+                appFilesDir = appFilesDir,
+                startAsRoot = startAsRoot
+            )
 
-            val banner = if (startAsRoot) {
-                "\u001B[36mArcPane Terminal [ROOT]\u001B[0m — ${safeDir.absolutePath}"
-            } else {
-                "\u001B[32mArcPane Terminal [sh]\u001B[0m — ${safeDir.absolutePath}"
+            val spawned = runCatching {
+                backend.createSubprocess(
+                    cmd = spec.executable,
+                    cwd = spec.launchCwd,
+                    args = spec.args,
+                    envVars = spec.envVars,
+                    rows = currentRows,
+                    cols = currentCols
+                )
+            }.getOrElse { err ->
+                emulator.feedText(
+                    "\u001B[31mFailed to launch ${if (startAsRoot) "root (su)" else "sh"} PTY: ${err.message}\u001B[0m\r\n"
+                )
+                publishState(isAlive = false)
+                return@launch
             }
-            appendLine(banner)
 
-            readerJob = launch {
-                runCatching {
-                    BufferedReader(InputStreamReader(launched.inputStream, Charsets.UTF_8)).use { reader ->
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            if (line.startsWith(cwdSentinel)) {
-                                val nextCwd = line.removePrefix(cwdSentinel).trim()
-                                if (nextCwd.isNotEmpty()) {
-                                    _state.update { it.copy(cwd = nextCwd) }
-                                }
-                            } else {
-                                appendLine(line)
-                            }
+            if (closing) {
+                runCatching { backend.sendSignal(spawned, SIGKILL) }
+                runCatching { backend.close(spawned) }
+                return@launch
+            }
+
+            handle = spawned
+            startTimeMs = System.currentTimeMillis()
+            val displayCwd = spec.postLaunchCd ?: spec.launchCwd
+            _state.update {
+                it.copy(
+                    cwd = displayCwd,
+                    isAlive = true,
+                    exitCode = null,
+                    snapshot = emulator.snapshot()
+                )
+            }
+
+            readerJob = scope.launch {
+                val buf = ByteArray(4096)
+                var lastPublishMs = 0L
+                var pendingPublish = false
+                while (isActive && !closing) {
+                    val h = handle ?: break
+                    val n = backend.read(h, buf, 0, buf.size)
+                    if (n > 0) {
+                        emulator.feed(buf, n)
+                        val now = System.currentTimeMillis()
+                        if (n < buf.size || now - lastPublishMs >= 16L) {
+                            publishState(isAlive = handle != null)
+                            lastPublishMs = now
+                            pendingPublish = false
+                        } else {
+                            pendingPublish = true
                         }
+                    } else if (n == 0) {
+                        if (pendingPublish) {
+                            publishState(isAlive = handle != null)
+                            lastPublishMs = System.currentTimeMillis()
+                            pendingPublish = false
+                        }
+                    } else {
+                        break
                     }
                 }
-                _state.update { it.copy(isAlive = false) }
-                appendLine("\u001B[33m[Process exited]\u001B[0m")
-            }
-        }
-    }
-
-    fun sendCommand(rawCommand: String) {
-        val cmd = rawCommand.trimEnd()
-        if (cmd.isEmpty()) return
-        if (cmd == "clear") {
-            clear()
-            return
-        }
-        val prompt = if (_state.value.isRoot) "\u001B[31m#\u001B[0m" else "\u001B[32m$\u001B[0m"
-        appendLine("$prompt $cmd", isCommand = true)
-        _state.update { s ->
-            val nextHist = (s.history.filterNot { it == cmd } + cmd).takeLast(100)
-            s.copy(history = nextHist)
-        }
-        scope.launch {
-            val w = writer
-            if (w == null || process?.isAlive != true) {
-                appendLine("\u001B[31mSession is not running. Open a new tab or restart.\u001B[0m")
-                return@launch
-            }
-            runCatching {
-                w.write(cmd)
-                w.newLine()
-                // Track CWD cleanly after every command
-                w.write("printf '$cwdSentinel%s\\n' \"\$PWD\"")
-                w.newLine()
-                w.flush()
-            }.onFailure { err ->
-                appendLine("\u001B[31mWrite failed: ${err.message}\u001B[0m")
-            }
-        }
-    }
-
-    fun sendInterrupt() {
-        scope.launch {
-            runCatching {
-                writer?.let {
-                    it.write("\u0003")
-                    it.flush()
+                if (pendingPublish) {
+                    publishState(isAlive = false)
                 }
-                appendLine("^C")
+            }
+
+            waiterJob = scope.launch {
+                val code = runCatching { backend.waitFor(spawned) }.getOrDefault(-1)
+                val elapsed = System.currentTimeMillis() - startTimeMs
+                if (!closing) {
+                    // Allow reader loop a brief moment to drain trailing buffered bytes
+                    delay(40)
+                    handle = null
+                    runCatching { backend.close(spawned) }
+                    emulator.feedText("\r\n\u001B[33m[Process exited (code $code)]\u001B[0m\r\n")
+                    if (startAsRoot && elapsed < 2000L && code != 0) {
+                        emulator.feedText(
+                            "\u001B[33mHint: Root shell exited early. Ensure Magisk/KernelSU/APatch granted su permission to ArcPane.\u001B[0m\r\n"
+                        )
+                    }
+                    publishState(isAlive = false, exitCode = code)
+                }
+            }
+
+            if (spec.postLaunchCd != null) {
+                scope.launch {
+                    delay(startupCdDelayMs)
+                    if (!closing && handle == spawned) {
+                        writeText("cd ${ShellLaunchBuilder.shellSingleQuote(spec.postLaunchCd)}\r")
+                    }
+                }
             }
         }
     }
 
-    suspend fun completeToken(prefix: String): List<String> = withContext(Dispatchers.IO) {
-        val clean = prefix.trim()
-        val cwdDir = File(_state.value.cwd)
-        if (!cwdDir.isDirectory) return@withContext emptyList()
-        val slash = clean.lastIndexOf('/')
-        val searchDir: File
-        val filePrefix: String
-        val dirDisplay: String
-        if (slash >= 0) {
-            val dirPart = clean.substring(0, slash + 1)
-            searchDir = if (dirPart.startsWith("/")) File(dirPart) else File(cwdDir, dirPart)
-            filePrefix = clean.substring(slash + 1)
-            dirDisplay = dirPart
-        } else {
-            searchDir = cwdDir
-            filePrefix = clean
-            dirDisplay = ""
+    fun writeBytes(data: ByteArray) {
+        if (data.isEmpty()) return
+        scope.launch {
+            val h = handle ?: return@launch
+            synchronized(writeLock) {
+                runCatching { backend.write(h, data, 0, data.size) }
+            }
         }
-        val names = searchDir.listFiles()
-            ?.filter { it.name.startsWith(filePrefix, ignoreCase = false) }
-            ?.sortedBy { it.name.lowercase() }
-            ?.take(8)
-            ?.map { dirDisplay + it.name + if (it.isDirectory) "/" else "" }
-            .orEmpty()
-        names
+    }
+
+    fun writeText(text: String) {
+        if (text.isEmpty()) return
+        writeBytes(text.toByteArray(Charsets.UTF_8))
+    }
+
+    fun pasteText(text: String) {
+        if (text.isEmpty()) return
+        val normalized = text.replace("\r\n", "\r").replace('\n', '\r')
+        val payload = if (emulator.snapshot().bracketedPaste) {
+            "\u001B[200~$normalized\u001B[201~"
+        } else {
+            normalized
+        }
+        writeText(payload)
+    }
+
+    fun sendKey(key: TerminalKey) {
+        val bytes = TerminalKeyEncoder.encodeKey(key, emulator.snapshot().applicationCursorKeys)
+        writeBytes(bytes)
+    }
+
+    fun sendCtrl(ch: Char) {
+        val bytes = TerminalKeyEncoder.encodeCtrlChar(ch) ?: return
+        writeBytes(bytes)
+        if (ch.uppercaseChar() == 'C') {
+            val h = handle ?: return
+            scope.launch { runCatching { backend.sendSignal(h, SIGINT) } }
+        }
+    }
+
+    fun sendSignal(signal: Int) {
+        val h = handle ?: return
+        scope.launch { runCatching { backend.sendSignal(h, signal) } }
+    }
+
+    fun resize(rows: Int, cols: Int) {
+        val safeRows = rows.coerceIn(2, 500)
+        val safeCols = cols.coerceIn(10, 500)
+        if (safeRows == currentRows && safeCols == currentCols) return
+        currentRows = safeRows
+        currentCols = safeCols
+        emulator.resize(safeRows, safeCols)
+        val h = handle
+        if (h != null) {
+            scope.launch { runCatching { backend.setWindowSize(h, safeRows, safeCols) } }
+        }
+        publishState(isAlive = h != null)
     }
 
     fun clear() {
-        _state.update { it.copy(lines = emptyList()) }
+        emulator.clearAll()
+        publishState(isAlive = handle != null)
     }
 
     fun restart() {
         closeInternal()
+        emulator.clearAll()
+        publishState(isAlive = false, exitCode = null)
         start()
     }
 
-    fun plainOutput(): String = _state.value.lines.joinToString("\n") { AnsiParser.strip(it.raw) }
+    fun plainOutput(): String = emulator.plainText()
 
     fun close() {
         closeInternal()
@@ -227,27 +269,35 @@ class TerminalSession(
     }
 
     private fun closeInternal() {
+        closing = true
+        val h = handle
+        handle = null
         readerJob?.cancel()
         readerJob = null
-        runCatching { writer?.close() }
-        writer = null
-        runCatching { process?.destroy() }
-        process = null
+        waiterJob?.cancel()
+        waiterJob = null
+        if (h != null) {
+            runCatching { backend.sendSignal(h, SIGHUP) }
+            runCatching { backend.close(h) }
+        }
     }
 
-    private fun appendLine(raw: String, isCommand: Boolean = false) {
-        val id = nextLineId++
-        _state.update { s ->
-            val next = if (s.lines.size >= MAX_LINES) {
-                s.lines.drop(s.lines.size - MAX_LINES + 1) + TerminalLine(id, raw, isCommand)
-            } else {
-                s.lines + TerminalLine(id, raw, isCommand)
-            }
-            s.copy(lines = next)
+    private fun publishState(isAlive: Boolean, exitCode: Int? = _state.value.exitCode) {
+        val snap = emulator.snapshot()
+        val displayTitle = if (snap.title.isNotBlank()) snap.title else if (startAsRoot) "root#" else "sh$"
+        _state.update {
+            it.copy(
+                title = displayTitle,
+                isAlive = isAlive,
+                exitCode = exitCode,
+                snapshot = snap
+            )
         }
     }
 
     companion object {
-        const val MAX_LINES = 2000
+        const val SIGHUP = 1
+        const val SIGINT = 2
+        const val SIGKILL = 9
     }
 }

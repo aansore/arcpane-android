@@ -81,5 +81,5 @@ val appModule = module {
     }
     viewModel { TextEditorViewModel(get()) }
     viewModel { HexEditorViewModel(get()) }
-    viewModel { TerminalViewModel() }
+    viewModel { TerminalViewModel(androidContext()) }
 }

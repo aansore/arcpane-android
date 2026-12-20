@@ -1,9 +1,12 @@
 package dev.arcpane.files.ui.terminal
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.arcpane.files.terminal.TerminalKey
 import dev.arcpane.files.terminal.TerminalSession
 import dev.arcpane.files.terminal.TerminalTabState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,28 +16,33 @@ import kotlinx.coroutines.launch
 data class TerminalUiState(
     val tabs: List<TerminalTabState> = emptyList(),
     val activeTabId: String? = null,
-    val fontSizeSp: Float = 12.5f,
-    val completions: List<String> = emptyList()
+    val fontSizeSp: Float = 11.5f
 ) {
     val activeTab: TerminalTabState?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
 }
 
-class TerminalViewModel : ViewModel() {
+class TerminalViewModel(
+    private val context: Context
+) : ViewModel() {
     private val sessions = LinkedHashMap<String, TerminalSession>()
-    private val observers = HashMap<String, kotlinx.coroutines.Job>()
+    private val observers = HashMap<String, Job>()
 
     private val _uiState = MutableStateFlow(TerminalUiState())
     val uiState: StateFlow<TerminalUiState> = _uiState.asStateFlow()
 
-    fun ensureInitialTab(initialDir: String, startAsRoot: Boolean) {
-        if (sessions.isEmpty()) {
+    fun openOrFocusTab(initialDir: String, startAsRoot: Boolean, openNewTab: Boolean) {
+        if (openNewTab || sessions.isEmpty()) {
             openTab(initialDir, startAsRoot)
         }
     }
 
     fun openTab(initialDir: String, startAsRoot: Boolean) {
-        val session = TerminalSession(initialDir = initialDir, startAsRoot = startAsRoot)
+        val session = TerminalSession(
+            initialDir = initialDir,
+            startAsRoot = startAsRoot,
+            appFilesDir = context.filesDir.absolutePath
+        )
         sessions[session.id] = session
         session.start()
 
@@ -52,12 +60,12 @@ class TerminalViewModel : ViewModel() {
             }
         }
         observers[session.id] = job
-        _uiState.update { it.copy(activeTabId = session.id, completions = emptyList()) }
+        _uiState.update { it.copy(activeTabId = session.id) }
     }
 
     fun selectTab(tabId: String) {
         if (tabId in sessions) {
-            _uiState.update { it.copy(activeTabId = tabId, completions = emptyList()) }
+            _uiState.update { it.copy(activeTabId = tabId) }
         }
     }
 
@@ -67,17 +75,36 @@ class TerminalViewModel : ViewModel() {
         _uiState.update { state ->
             val nextTabs = state.tabs.filterNot { it.id == tabId }
             val nextActive = if (state.activeTabId == tabId) nextTabs.lastOrNull()?.id else state.activeTabId
-            state.copy(tabs = nextTabs, activeTabId = nextActive, completions = emptyList())
+            state.copy(tabs = nextTabs, activeTabId = nextActive)
         }
     }
 
-    fun sendCommand(command: String) {
-        activeSession()?.sendCommand(command)
-        _uiState.update { it.copy(completions = emptyList()) }
+    fun writeBytes(data: ByteArray) {
+        activeSession()?.writeBytes(data)
     }
 
-    fun sendInterrupt() {
-        activeSession()?.sendInterrupt()
+    fun writeText(text: String) {
+        activeSession()?.writeText(text)
+    }
+
+    fun pasteText(text: String) {
+        activeSession()?.pasteText(text)
+    }
+
+    fun sendKey(key: TerminalKey) {
+        activeSession()?.sendKey(key)
+    }
+
+    fun sendCtrl(ch: Char) {
+        activeSession()?.sendCtrl(ch)
+    }
+
+    fun sendSignal(signal: Int) {
+        activeSession()?.sendSignal(signal)
+    }
+
+    fun resizeActive(rows: Int, cols: Int) {
+        activeSession()?.resize(rows, cols)
     }
 
     fun clearActive() {
@@ -88,21 +115,8 @@ class TerminalViewModel : ViewModel() {
         activeSession()?.restart()
     }
 
-    fun requestCompletions(currentInput: String) {
-        val session = activeSession() ?: return
-        val lastToken = currentInput.substringAfterLast(' ')
-        viewModelScope.launch {
-            val results = session.completeToken(lastToken)
-            _uiState.update { it.copy(completions = results) }
-        }
-    }
-
-    fun clearCompletions() {
-        _uiState.update { it.copy(completions = emptyList()) }
-    }
-
     fun adjustFontSize(delta: Float) {
-        _uiState.update { it.copy(fontSizeSp = (it.fontSizeSp + delta).coerceIn(9f, 22f)) }
+        _uiState.update { it.copy(fontSizeSp = (it.fontSizeSp + delta).coerceIn(8f, 20f)) }
     }
 
     fun activePlainOutput(): String = activeSession()?.plainOutput().orEmpty()

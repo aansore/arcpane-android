@@ -9,13 +9,26 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.ThemeMode
+
+@Immutable
+data class ArcPaneUiScale(
+    val fontScale: Float = AppPreferences.DEFAULT_UI_FONT_SCALE,
+    val iconSizeDp: Float = AppPreferences.DEFAULT_UI_ICON_SIZE_DP
+)
+
+val LocalArcPaneUiScale = staticCompositionLocalOf { ArcPaneUiScale() }
 
 private val LightColors = lightColorScheme(
     primary = ArcBlue,
@@ -84,19 +97,24 @@ private val OledColors = darkColorScheme(
     error = ArcRed
 )
 
-private val ArcTypography = Typography(
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
-    labelLarge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp),
-    bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 18.sp),
-    bodySmall = TextStyle(fontSize = 11.5.sp, lineHeight = 15.sp),
-    labelSmall = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-)
+private fun buildScaledTypography(fontScale: Float): Typography {
+    val s = fontScale.coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE)
+    return Typography(
+        titleLarge = TextStyle(fontSize = (17f * s).sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+        titleMedium = TextStyle(fontSize = (14.5f * s).sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
+        labelLarge = TextStyle(fontSize = (11f * s).sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp),
+        bodyMedium = TextStyle(fontSize = (12f * s).sp, lineHeight = (16f * s).sp),
+        bodySmall = TextStyle(fontSize = (10.5f * s).sp, lineHeight = (13.5f * s).sp),
+        labelSmall = TextStyle(fontSize = (9.5f * s).sp, fontFamily = FontFamily.Monospace)
+    )
+}
 
 @Composable
 fun ArcPaneTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
     dynamicColor: Boolean = true,
+    uiFontScale: Float = AppPreferences.DEFAULT_UI_FONT_SCALE,
+    uiIconSizeDp: Float = AppPreferences.DEFAULT_UI_ICON_SIZE_DP,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -129,9 +147,16 @@ fun ArcPaneTheme(
         else -> LightColors
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = ArcTypography,
-        content = content
-    )
+    val clampedFont = uiFontScale.coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE)
+    val clampedIcon = uiIconSizeDp.coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
+    val typography = remember(clampedFont) { buildScaledTypography(clampedFont) }
+    val uiScale = remember(clampedFont, clampedIcon) { ArcPaneUiScale(clampedFont, clampedIcon) }
+
+    CompositionLocalProvider(LocalArcPaneUiScale provides uiScale) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            content = content
+        )
+    }
 }

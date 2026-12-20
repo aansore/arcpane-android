@@ -829,6 +829,14 @@ class ExplorerViewModel(
         viewModelScope.launch { prefsRepo.setEditorWordWrap(wrap) }
     }
 
+    fun setUiFontScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setUiFontScale(scale) }
+    }
+
+    fun setUiIconSizeDp(sizeDp: Float) {
+        viewModelScope.launch { prefsRepo.setUiIconSizeDp(sizeDp) }
+    }
+
     fun activeLocalDirForTerminal(): String {
         val parsed = VfsUri.parse(_uiState.value.activePaneState.currentUri)
         return when (parsed.scheme) {

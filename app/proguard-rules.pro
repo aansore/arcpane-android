@@ -4,6 +4,13 @@
 -keep class dev.arcpane.files.transfer.TransferService { *; }
 -keep class dev.arcpane.files.data.** { *; }
 -keep class dev.arcpane.files.terminal.** { *; }
+-keep class dev.arcpane.files.terminal.NativePty {
+    native <methods>;
+    *;
+}
+-keepclasseswithmembernames class dev.arcpane.files.terminal.** {
+    native <methods>;
+}
 
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses

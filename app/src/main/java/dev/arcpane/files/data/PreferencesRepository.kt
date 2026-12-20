@@ -47,9 +47,21 @@ data class AppPreferences(
     val rightSortField: SortField = SortField.NAME,
     val rightSortAsc: Boolean = true,
     val bookmarks: List<BookmarkEntry> = emptyList(),
-    val editorFontSizeSp: Float = 13f,
-    val editorWordWrap: Boolean = false
-)
+    val editorFontSizeSp: Float = 12f,
+    val editorWordWrap: Boolean = false,
+    val uiFontScale: Float = DEFAULT_UI_FONT_SCALE,
+    val uiIconSizeDp: Float = DEFAULT_UI_ICON_SIZE_DP
+) {
+    companion object {
+        const val DEFAULT_UI_FONT_SCALE = 0.90f
+        const val MIN_UI_FONT_SCALE = 0.75f
+        const val MAX_UI_FONT_SCALE = 1.25f
+
+        const val DEFAULT_UI_ICON_SIZE_DP = 24f
+        const val MIN_UI_ICON_SIZE_DP = 18f
+        const val MAX_UI_ICON_SIZE_DP = 36f
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -69,6 +81,8 @@ class PreferencesRepository(private val context: Context) {
         val BOOKMARKS = stringPreferencesKey("bookmarks_json")
         val EDITOR_FONT_SIZE = floatPreferencesKey("editor_font_size")
         val EDITOR_WORD_WRAP = booleanPreferencesKey("editor_word_wrap")
+        val UI_FONT_SCALE = floatPreferencesKey("ui_font_scale")
+        val UI_ICON_SIZE_DP = floatPreferencesKey("ui_icon_size_dp")
     }
 
     val preferences: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -91,8 +105,12 @@ class PreferencesRepository(private val context: Context) {
             rightSortField = prefs[Keys.RIGHT_SORT_FIELD]?.let { runCatching { SortField.valueOf(it) }.getOrNull() } ?: SortField.NAME,
             rightSortAsc = prefs[Keys.RIGHT_SORT_ASC] ?: true,
             bookmarks = parsedBookmarks,
-            editorFontSizeSp = prefs[Keys.EDITOR_FONT_SIZE] ?: 13f,
-            editorWordWrap = prefs[Keys.EDITOR_WORD_WRAP] ?: false
+            editorFontSizeSp = prefs[Keys.EDITOR_FONT_SIZE] ?: 12f,
+            editorWordWrap = prefs[Keys.EDITOR_WORD_WRAP] ?: false,
+            uiFontScale = (prefs[Keys.UI_FONT_SCALE] ?: AppPreferences.DEFAULT_UI_FONT_SCALE)
+                .coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE),
+            uiIconSizeDp = (prefs[Keys.UI_ICON_SIZE_DP] ?: AppPreferences.DEFAULT_UI_ICON_SIZE_DP)
+                .coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
         )
     }
 
@@ -140,5 +158,17 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setEditorWordWrap(wrap: Boolean) {
         context.dataStore.edit { it[Keys.EDITOR_WORD_WRAP] = wrap }
+    }
+
+    suspend fun setUiFontScale(scale: Float) {
+        context.dataStore.edit {
+            it[Keys.UI_FONT_SCALE] = scale.coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE)
+        }
+    }
+
+    suspend fun setUiIconSizeDp(sizeDp: Float) {
+        context.dataStore.edit {
+            it[Keys.UI_ICON_SIZE_DP] = sizeDp.coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
+        }
     }
 }

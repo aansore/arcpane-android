@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,7 +38,12 @@ sealed interface AppRoute {
     data object Explorer : AppRoute
     data class TextEditor(val uri: String?, val readOnly: Boolean) : AppRoute
     data class HexEditor(val uri: String, val readOnly: Boolean) : AppRoute
-    data class Terminal(val initialDir: String, val startAsRoot: Boolean) : AppRoute
+    data class Terminal(
+        val initialDir: String,
+        val startAsRoot: Boolean,
+        val openNewTab: Boolean = false,
+        val requestId: Long = 0L
+    ) : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -47,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private val hostKeyCoordinator: InteractiveHostKeyCoordinator by inject()
 
     private var currentRoute by mutableStateOf<AppRoute>(AppRoute.Explorer)
+    private var nextTerminalRequestId by mutableLongStateOf(1L)
     private var importedKeyPem by mutableStateOf<String?>(null)
 
     private val legacyStorageLauncher = registerForActivityResult(
@@ -87,7 +94,9 @@ class MainActivity : ComponentActivity() {
 
             ArcPaneTheme(
                 themeMode = explorerState.preferences.themeMode,
-                dynamicColor = explorerState.preferences.dynamicColor
+                dynamicColor = explorerState.preferences.dynamicColor,
+                uiFontScale = explorerState.preferences.uiFontScale,
+                uiIconSizeDp = explorerState.preferences.uiIconSizeDp
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     when (val route = currentRoute) {
@@ -106,8 +115,9 @@ class MainActivity : ComponentActivity() {
                             onOpenHexEditor = { uri, ro ->
                                 currentRoute = AppRoute.HexEditor(uri, ro)
                             },
-                            onOpenTerminal = { dir, root ->
-                                currentRoute = AppRoute.Terminal(dir, root)
+                            onOpenTerminal = { dir, root, openNewTab ->
+                                val reqId = nextTerminalRequestId++
+                                currentRoute = AppRoute.Terminal(dir, root, openNewTab, reqId)
                             },
                             viewModel = explorerViewModel
                         )
@@ -138,6 +148,8 @@ class MainActivity : ComponentActivity() {
                         is AppRoute.Terminal -> TerminalScreen(
                             initialDir = route.initialDir,
                             startAsRoot = route.startAsRoot,
+                            openNewTab = route.openNewTab,
+                            requestId = route.requestId,
                             rootAvailable = explorerState.rootStatus == RootStatus.AVAILABLE,
                             onClose = {
                                 currentRoute = AppRoute.Explorer

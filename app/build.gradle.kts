@@ -11,6 +11,23 @@ android {
     namespace = "dev.arcpane.files"
     compileSdk = 35
 
+    val runnerNdkVersion = System.getenv("ANDROID_NDK_HOME")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { File(it).name }
+        ?.takeIf { it.matches(Regex("""\d+\.\d+\.\d+""")) }
+    ndkVersion = runnerNdkVersion ?: "27.3.13750724"
+
+    val detectedCmake3 = System.getenv("ANDROID_HOME")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { File(it, "cmake") }
+        ?.takeIf { it.isDirectory }
+        ?.listFiles()
+        ?.mapNotNull { f -> f.name.takeIf { f.isDirectory && it.startsWith("3.") } }
+        ?.sortedBy { name ->
+            name.split(".").mapNotNull { it.toIntOrNull() }.fold(0L) { acc, v -> acc * 1000L + v }
+        }
+        ?.lastOrNull()
+
     defaultConfig {
         applicationId = "dev.arcpane.files"
         minSdk = 26
@@ -19,6 +36,25 @@ android {
         versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            if (detectedCmake3 != null) {
+                version = detectedCmake3
+            }
+        }
     }
 
     val keystoreFilePath = System.getenv("KEYSTORE_FILE")
