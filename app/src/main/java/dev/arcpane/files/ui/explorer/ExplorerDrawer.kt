@@ -27,7 +27,9 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Terminal
@@ -92,6 +94,10 @@ fun ExplorerDrawerContent(
 ) {
     val uiScale = LocalArcPaneUiScale.current
     val fontScale = uiScale.fontScale
+    val iconScale = uiScale.iconScale
+    val rowBoxSize = (26f * iconScale).coerceIn(20f, 36f).dp
+    val rowIconSize = (15f * iconScale).coerceIn(12f, 22f).dp
+
     val storageRoot = ExplorerUiState.defaultStoragePath()
     val storageStats = remember(storageRoot) {
         runCatching {
@@ -183,6 +189,8 @@ fun ExplorerDrawerContent(
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "Internal Storage",
                     subtitle = storageRoot,
+                    boxSizeDp = rowBoxSize.value,
+                    iconSizeDp = rowIconSize.value,
                     onClick = { onNavigate(VfsUri.local(storageRoot)); onCloseDrawer() }
                 )
                 DrawerRow(
@@ -190,6 +198,8 @@ fun ExplorerDrawerContent(
                     iconTint = Color(0xFF34D399),
                     title = "Downloads",
                     subtitle = "$storageRoot/Download",
+                    boxSizeDp = rowBoxSize.value,
+                    iconSizeDp = rowIconSize.value,
                     onClick = { onNavigate(VfsUri.local("$storageRoot/Download")); onCloseDrawer() }
                 )
                 DrawerRow(
@@ -197,6 +207,8 @@ fun ExplorerDrawerContent(
                     iconTint = Color(0xFF2DD4BF),
                     title = "Local Terminal",
                     subtitle = if (rootStatus == RootStatus.AVAILABLE && preferences.rootEnabled) "Open PTY shell (sh / root#)" else "Open interactive PTY shell",
+                    boxSizeDp = rowBoxSize.value,
+                    iconSizeDp = rowIconSize.value,
                     onClick = {
                         onOpenTerminal(rootStatus == RootStatus.AVAILABLE && preferences.rootEnabled)
                         onCloseDrawer()
@@ -215,11 +227,11 @@ fun ExplorerDrawerContent(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(rowBoxSize)
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(Color(0xFFEF4444).copy(alpha = 0.14f))
                         ) {
-                            Icon(Icons.Filled.Security, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.Security, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(rowIconSize))
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -279,7 +291,7 @@ fun ExplorerDrawerContent(
                                 .padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color(0xFFFBBF24))
+                            Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(rowIconSize), tint = Color(0xFFFBBF24))
                             Spacer(modifier = Modifier.width(7.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(bm.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -318,7 +330,7 @@ fun ExplorerDrawerContent(
                                 .padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.secondary)
+                            Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(rowIconSize), tint = MaterialTheme.colorScheme.secondary)
                             Spacer(modifier = Modifier.width(7.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${conn.name} · ${conn.protocol.label}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -338,11 +350,13 @@ fun ExplorerDrawerContent(
                     iconTint = Color(0xFF818CF8),
                     title = "Trusted SSH Hosts",
                     subtitle = "$knownHostsCount pinned TOFU fingerprint(s)",
+                    boxSizeDp = rowBoxSize.value,
+                    iconSizeDp = rowIconSize.value,
                     onClick = onOpenKnownHosts
                 )
             }
 
-            // Appearance & Cache (with custom font & icon size sliders)
+            // Appearance & Cache (with stepper buttons, unclipped sliders, and live preview)
             DrawerCard(
                 title = "Appearance & Cache",
                 trailing = {
@@ -362,7 +376,7 @@ fun ExplorerDrawerContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(rowIconSize))
                         Spacer(modifier = Modifier.width(7.dp))
                         Text("Show hidden files", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -377,7 +391,53 @@ fun ExplorerDrawerContent(
                     Switch(checked = preferences.dynamicColor, onCheckedChange = onDynamicColorToggle)
                 }
 
-                // Font size slider (75% - 125%)
+                // Live preview strip showing exact icon box size & scaled text
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val previewBox = preferences.uiIconSizeDp.dp
+                    val previewInner = (preferences.uiIconSizeDp * 0.62f).dp
+                    val previewCorner = (preferences.uiIconSizeDp * 0.28f).dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(previewBox)
+                                .clip(RoundedCornerShape(previewCorner))
+                                .background(Color(0xFFFBBF24).copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(previewInner)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Documents",
+                                fontSize = (11f * fontScale).sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${preferences.uiIconSizeDp.roundToInt()} dp · ${(preferences.uiFontScale * 100f).roundToInt()}%",
+                                fontSize = (8.8f * fontScale).sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Font size slider (75% - 125%) with tap steppers and unclipped touch area
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -390,16 +450,33 @@ fun ExplorerDrawerContent(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
-                        value = preferences.uiFontScale,
-                        onValueChange = onUiFontScaleChange,
-                        valueRange = AppPreferences.MIN_UI_FONT_SCALE..AppPreferences.MAX_UI_FONT_SCALE,
-                        steps = 9,
-                        modifier = Modifier.height(26.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { onUiFontScaleChange(preferences.uiFontScale - 0.05f) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = "Decrease font", modifier = Modifier.size(16.dp))
+                        }
+                        Slider(
+                            value = preferences.uiFontScale,
+                            onValueChange = onUiFontScaleChange,
+                            valueRange = AppPreferences.MIN_UI_FONT_SCALE..AppPreferences.MAX_UI_FONT_SCALE,
+                            steps = 9,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onUiFontScaleChange(preferences.uiFontScale + 0.05f) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Increase font", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
 
-                // Icon size slider (18dp - 36dp)
+                // Icon size slider (16dp - 42dp) with tap steppers and unclipped touch area
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -412,13 +489,30 @@ fun ExplorerDrawerContent(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
-                        value = preferences.uiIconSizeDp,
-                        onValueChange = onUiIconSizeChange,
-                        valueRange = AppPreferences.MIN_UI_ICON_SIZE_DP..AppPreferences.MAX_UI_ICON_SIZE_DP,
-                        steps = 8,
-                        modifier = Modifier.height(26.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { onUiIconSizeChange(preferences.uiIconSizeDp - 2f) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = "Decrease icon", modifier = Modifier.size(16.dp))
+                        }
+                        Slider(
+                            value = preferences.uiIconSizeDp,
+                            onValueChange = onUiIconSizeChange,
+                            valueRange = AppPreferences.MIN_UI_ICON_SIZE_DP..AppPreferences.MAX_UI_ICON_SIZE_DP,
+                            steps = 12,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onUiIconSizeChange(preferences.uiIconSizeDp + 2f) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Increase icon", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -440,6 +534,8 @@ fun ExplorerDrawerContent(
                     iconTint = Color(0xFFFB7185),
                     title = "Clear external cache",
                     subtitle = "Remove staged remote/archive files",
+                    boxSizeDp = rowBoxSize.value,
+                    iconSizeDp = rowIconSize.value,
                     onClick = onClearCache
                 )
             }
@@ -486,6 +582,8 @@ private fun DrawerRow(
     iconTint: Color,
     title: String,
     subtitle: String,
+    boxSizeDp: Float,
+    iconSizeDp: Float,
     onClick: () -> Unit
 ) {
     Row(
@@ -499,11 +597,11 @@ private fun DrawerRow(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(26.dp)
+                .size(boxSizeDp.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .background(iconTint.copy(alpha = 0.14f))
         ) {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(iconSizeDp.dp))
         }
         Spacer(modifier = Modifier.width(8.dp))
         Column {

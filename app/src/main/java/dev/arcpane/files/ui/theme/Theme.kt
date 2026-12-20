@@ -11,8 +11,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -26,9 +26,12 @@ import dev.arcpane.files.data.ThemeMode
 data class ArcPaneUiScale(
     val fontScale: Float = AppPreferences.DEFAULT_UI_FONT_SCALE,
     val iconSizeDp: Float = AppPreferences.DEFAULT_UI_ICON_SIZE_DP
-)
+) {
+    val iconScale: Float
+        get() = (iconSizeDp / AppPreferences.DEFAULT_UI_ICON_SIZE_DP).coerceIn(0.65f, 1.75f)
+}
 
-val LocalArcPaneUiScale = staticCompositionLocalOf { ArcPaneUiScale() }
+val LocalArcPaneUiScale = compositionLocalOf { ArcPaneUiScale() }
 
 private val LightColors = lightColorScheme(
     primary = ArcBlue,

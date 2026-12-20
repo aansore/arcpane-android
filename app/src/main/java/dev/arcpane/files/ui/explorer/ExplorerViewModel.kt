@@ -830,11 +830,18 @@ class ExplorerViewModel(
     }
 
     fun setUiFontScale(scale: Float) {
-        viewModelScope.launch { prefsRepo.setUiFontScale(scale) }
+        val clamped = scale.coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE)
+        val snapped = (kotlin.math.round(clamped * 20f) / 20f)
+            .coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE)
+        _uiState.update { it.copy(preferences = it.preferences.copy(uiFontScale = snapped)) }
+        viewModelScope.launch { prefsRepo.setUiFontScale(snapped) }
     }
 
     fun setUiIconSizeDp(sizeDp: Float) {
-        viewModelScope.launch { prefsRepo.setUiIconSizeDp(sizeDp) }
+        val snapped = kotlin.math.round(sizeDp)
+            .coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
+        _uiState.update { it.copy(preferences = it.preferences.copy(uiIconSizeDp = snapped)) }
+        viewModelScope.launch { prefsRepo.setUiIconSizeDp(snapped) }
     }
 
     fun activeLocalDirForTerminal(): String {

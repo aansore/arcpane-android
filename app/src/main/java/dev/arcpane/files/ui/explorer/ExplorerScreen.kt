@@ -99,6 +99,10 @@ fun ExplorerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val uiScale = LocalArcPaneUiScale.current
+    val iconScale = uiScale.iconScale
+    val topBarHeight = (44f + (iconScale - 1f).coerceAtLeast(0f) * 8f).dp
+    val topBarBtnSize = (34f * iconScale).coerceIn(32f, 42f).dp
+    val topBarIconSize = (19f * iconScale).coerceIn(15f, 25f).dp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -188,15 +192,15 @@ fun ExplorerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .height(46.dp)
+                                .height(topBarHeight)
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
                                 onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Menu, contentDescription = "Menu", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Menu, contentDescription = "Menu", modifier = Modifier.size((20f * iconScale).coerceIn(16f, 26f).dp))
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +231,7 @@ fun ExplorerScreen(
                             if (openEditorTabsCount > 0) {
                                 IconButton(
                                     onClick = onOpenEditorTabs,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(topBarBtnSize)
                                 ) {
                                     BadgedBox(
                                         badge = {
@@ -239,7 +243,7 @@ fun ExplorerScreen(
                                             }
                                         }
                                     ) {
-                                        Icon(Icons.Filled.EditNote, contentDescription = "Open Editor Tabs", modifier = Modifier.size(19.dp))
+                                        Icon(Icons.Filled.EditNote, contentDescription = "Open Editor Tabs", modifier = Modifier.size(topBarIconSize))
                                     }
                                 }
                             }
@@ -247,29 +251,29 @@ fun ExplorerScreen(
                                 onClick = {
                                     onOpenTerminal(viewModel.activeLocalDirForTerminal(), rootActive, false)
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Terminal, contentDescription = "Terminal", modifier = Modifier.size(19.dp))
+                                Icon(Icons.Filled.Terminal, contentDescription = "Terminal", modifier = Modifier.size(topBarIconSize))
                             }
                             IconButton(
                                 onClick = { showSearch = !showSearch },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Search, contentDescription = "Search", modifier = Modifier.size(19.dp))
+                                Icon(Icons.Filled.Search, contentDescription = "Search", modifier = Modifier.size(topBarIconSize))
                             }
                             IconButton(
                                 onClick = { viewModel.toggleDualPane() },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(topBarBtnSize)
                             ) {
                                 Icon(
                                     imageVector = if (isDualPane) Icons.Filled.ViewStream else Icons.Filled.ViewColumn,
                                     contentDescription = "Toggle Dual/Single Pane",
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(topBarIconSize)
                                 )
                             }
                             IconButton(
                                 onClick = { viewModel.toggleTransferSheet(true) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(topBarBtnSize)
                             ) {
                                 BadgedBox(
                                     badge = {
@@ -283,7 +287,7 @@ fun ExplorerScreen(
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Filled.SyncAlt, contentDescription = "Transfers", modifier = Modifier.size(19.dp))
+                                    Icon(Icons.Filled.SyncAlt, contentDescription = "Transfers", modifier = Modifier.size(topBarIconSize))
                                 }
                             }
                         }
@@ -793,6 +797,7 @@ private fun QuickActionButton(
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
     }
+    val iconScale = LocalArcPaneUiScale.current.iconScale
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -803,7 +808,7 @@ private fun QuickActionButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size((17f * iconScale).coerceIn(13f, 24f).dp),
             tint = tint
         )
         Text(

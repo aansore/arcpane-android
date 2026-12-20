@@ -58,8 +58,8 @@ data class AppPreferences(
         const val MAX_UI_FONT_SCALE = 1.25f
 
         const val DEFAULT_UI_ICON_SIZE_DP = 24f
-        const val MIN_UI_ICON_SIZE_DP = 18f
-        const val MAX_UI_ICON_SIZE_DP = 36f
+        const val MIN_UI_ICON_SIZE_DP = 16f
+        const val MAX_UI_ICON_SIZE_DP = 42f
     }
 }
 

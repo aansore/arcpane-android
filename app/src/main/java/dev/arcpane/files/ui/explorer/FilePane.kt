@@ -94,6 +94,9 @@ fun FilePane(
 ) {
     val uiScale = LocalArcPaneUiScale.current
     val fontScale = uiScale.fontScale
+    val iconScale = uiScale.iconScale
+    val headerBtnSize = (22f * iconScale).coerceIn(20f, 30f).dp
+    val headerIconSize = (13f * iconScale).coerceIn(11f, 20f).dp
     val borderColor by animateColorAsState(
         targetValue = if (isActive) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
@@ -169,8 +172,8 @@ fun FilePane(
                 }
 
                 if (canGoUp) {
-                    IconButton(onClick = { onActivate(); onUpClick() }, modifier = Modifier.size(22.dp)) {
-                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(13.dp))
+                    IconButton(onClick = { onActivate(); onUpClick() }, modifier = Modifier.size(headerBtnSize)) {
+                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(headerIconSize))
                     }
                 }
 
@@ -213,8 +216,8 @@ fun FilePane(
                 }
 
                 Box {
-                    IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(22.dp)) {
-                        Icon(Icons.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(13.dp))
+                    IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(headerBtnSize)) {
+                        Icon(Icons.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(headerIconSize))
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         SortField.entries.forEach { field ->
@@ -235,8 +238,8 @@ fun FilePane(
                     }
                 }
 
-                IconButton(onClick = onRefresh, modifier = Modifier.size(22.dp)) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", modifier = Modifier.size(13.dp))
+                IconButton(onClick = onRefresh, modifier = Modifier.size(headerBtnSize)) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", modifier = Modifier.size(headerIconSize))
                 }
             }
 
@@ -421,14 +424,15 @@ private fun FileRow(
                     }
                 }
             }
+            val rowIconScale = (iconSizeDp / 24f).coerceIn(0.65f, 1.75f)
             IconButton(
                 onClick = { onLongClick(); showMenu = true },
-                modifier = Modifier.size(if (compact) 20.dp else 26.dp)
+                modifier = Modifier.size((if (compact) 20f else 26f).dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Actions",
-                    modifier = Modifier.size(if (compact) 13.dp else 15.dp),
+                    modifier = Modifier.size(((if (compact) 13f else 15f) * rowIconScale).coerceIn(11f, 22f).dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                 )
             }
@@ -471,7 +475,7 @@ private fun FileThumbnailOrIcon(
     iconSizeDp: Float
 ) {
     val boxSize = (if (compact) iconSizeDp else iconSizeDp + 4f).dp
-    val iconSize = (boxSize.value * 0.60f).dp
+    val iconSize = (boxSize.value * 0.62f).dp
     val corner = (boxSize.value * 0.28f).dp
     if (isSelected) {
         Box(

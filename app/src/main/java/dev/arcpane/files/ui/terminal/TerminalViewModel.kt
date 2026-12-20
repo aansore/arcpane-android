@@ -34,6 +34,8 @@ class TerminalViewModel(
     fun openOrFocusTab(initialDir: String, startAsRoot: Boolean, openNewTab: Boolean) {
         if (openNewTab || sessions.isEmpty()) {
             openTab(initialDir, startAsRoot)
+        } else if (activeSession()?.state?.value?.isAlive == false) {
+            restartActive()
         }
     }
 

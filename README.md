@@ -12,7 +12,7 @@ A modern, high-performance **native Android dual-pane file manager** built with 
 ## 核心特性 / Features
 
 - **紧凑双栏 / 单栏 & 自定义字体/图标缩放 / Compact Dual-Pane & Custom Sizing**  
-  MT 风格高密度并排双栏与单栏一键切换，精简 46dp 顶栏（移除顶栏红色 Root 徽章，通知徽章统一采用主题主色）；内置 **字体大小（75%–125%）** 与 **图标大小（18dp–36dp）** 实时滑块及一键重置，状态经 DataStore 持久化；Obsidian Slate 深色 / 纯黑 OLED / Arctic Pearl 浅色三套调色板与动态取色；通知条悬浮于侧边抽屉之上，永不被遮挡。
+  MT 风格高密度并排双栏与单栏一键切换，精简 46dp 顶栏（移除顶栏红色 Root 徽章，通知徽章统一采用主题主色）；内置 **字体大小（75%–125%）** 与 **图标大小（16dp–42dp）** 实时滑块、`[-]`/`[+]` 微调按钮、预览区及一键重置，状态经 DataStore 持久化并全局缩放文件/抽屉/工具栏图标；Obsidian Slate 深色 / 纯黑 OLED / Arctic Pearl 浅色三套调色板与动态取色；通知条悬浮于侧边抽屉之上，永不被遮挡。
 - **本地与 Root 文件管理（支持 `Android/data`） / Local & Root Management**  
   适配 Android 11+ `MANAGE_EXTERNAL_STORAGE`；集成 `libsu`（兼容 Magisk / KernelSU / APatch），自动将 `/storage/emulated/<uid>/Android/(data|obb)` 与 `/sdcard/Android/(data|obb)` 解析至 `/data/media/<uid>/...`，采用兼容 toybox 的多级 `ls -lan` + `FileSystemManager` 列表与读写回退策略，支持真实 Unix 权限与软链接、`chmod` 八进制面板及只读分区提示。
 - **原生 PTY 交互式终端 / Native C JNI PTY Terminal**  

@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -79,14 +80,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.arcpane.files.terminal.TerminalKey
 import dev.arcpane.files.terminal.TerminalSession
+import dev.arcpane.files.terminal.TerminalViewportMetrics
 import dev.arcpane.files.terminal.TermStyleFlags
 import dev.arcpane.files.terminal.VtTerminalEmulator
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val IME_SENTINEL = "\u200B"
@@ -113,6 +115,7 @@ fun TerminalScreen(
     var ctrlActive by remember { mutableStateOf(false) }
     var scrollOffsetLines by remember { mutableIntStateOf(0) }
     var dragRemainderPx by remember { mutableFloatStateOf(0f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var imeValue by remember {
         mutableStateOf(TextFieldValue(IME_SENTINEL, TextRange(IME_SENTINEL.length)))
     }
@@ -120,18 +123,12 @@ fun TerminalScreen(
     val activeTab = state.activeTab
     val snapshot = activeTab?.snapshot
 
-    BackHandler { onClose() }
-
-    LaunchedEffect(requestId) {
-        viewModel.openOrFocusTab(initialDir, startAsRoot && rootAvailable, openNewTab)
-        scrollOffsetLines = 0
+    fun handleClose() {
+        keyboardController?.hide()
+        onClose()
     }
 
-    LaunchedEffect(activeTab?.id) {
-        scrollOffsetLines = 0
-        focusRequester.requestFocus()
-        keyboardController?.show()
-    }
+    BackHandler { handleClose() }
 
     val consoleBg = Color(0xFF0A0F1A)
     val consoleBar = Color(0xFF101724)
@@ -158,6 +155,29 @@ fun TerminalScreen(
 
     val horizontalPadPx = with(density) { 6.dp.toPx() }
     val verticalPadPx = with(density) { 4.dp.toPx() }
+
+    LaunchedEffect(requestId) {
+        viewModel.openOrFocusTab(initialDir, startAsRoot && rootAvailable, openNewTab)
+        scrollOffsetLines = 0
+    }
+
+    LaunchedEffect(viewportSize, charWidthPx, lineHeightPx, activeTab?.id) {
+        val grid = TerminalViewportMetrics.computeGrid(
+            viewportWidthPx = viewportSize.width.toFloat(),
+            viewportHeightPx = viewportSize.height.toFloat(),
+            horizontalPadPx = horizontalPadPx,
+            verticalPadPx = verticalPadPx,
+            charWidthPx = charWidthPx,
+            lineHeightPx = lineHeightPx
+        ) ?: return@LaunchedEffect
+        viewModel.resizeActive(grid.rows, grid.cols)
+    }
+
+    LaunchedEffect(activeTab?.id) {
+        scrollOffsetLines = 0
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
 
     fun resetIme() {
         imeValue = TextFieldValue(IME_SENTINEL, TextRange(IME_SENTINEL.length))
@@ -234,7 +254,7 @@ fun TerminalScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { handleClose() }, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
@@ -382,7 +402,7 @@ fun TerminalScreen(
                                     .size(12.dp)
                                     .clickable {
                                         viewModel.closeTab(tab.id)
-                                        if (state.tabs.size <= 1) onClose()
+                                        if (state.tabs.size <= 1) handleClose()
                                     }
                             )
                         }
@@ -405,17 +425,11 @@ fun TerminalScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .background(consoleBg)
-                    .onSizeChanged { size ->
-                        val usableW = (size.width - horizontalPadPx * 2f).coerceAtLeast(charWidthPx)
-                        val usableH = (size.height - verticalPadPx * 2f).coerceAtLeast(lineHeightPx)
-                        val cols = floor(usableW / charWidthPx).toInt().coerceIn(10, 400)
-                        val rows = floor(usableH / lineHeightPx).toInt().coerceIn(2, 200)
-                        viewModel.resizeActive(rows, cols)
-                    }
+                    .onSizeChanged { viewportSize = it }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
-                                focusRequester.requestFocus()
+                                runCatching { focusRequester.requestFocus() }
                                 keyboardController?.show()
                             }
                         )
@@ -489,60 +503,84 @@ fun TerminalScreen(
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val snap = snapshot ?: return@Canvas
+                    if (size.width <= 1f || size.height <= 1f) return@Canvas
+
                     val totalLines = snap.lines.size
-                    val visibleRows = snap.rows
-                    val maxScroll = (totalLines - visibleRows).coerceAtLeast(0)
-                    val effectiveScroll = if (snap.isAltScreen) 0 else scrollOffsetLines.coerceIn(0, maxScroll)
-                    val startIdx = (totalLines - visibleRows - effectiveScroll).coerceIn(0, maxScroll)
+                    val window = TerminalViewportMetrics.computeVisibleWindow(
+                        totalLines = totalLines,
+                        snapRows = snap.rows,
+                        viewportHeightPx = size.height,
+                        verticalPadPx = verticalPadPx,
+                        lineHeightPx = lineHeightPx,
+                        cursorRow = snap.cursorRow,
+                        isAltScreen = snap.isAltScreen,
+                        scrollOffsetLines = scrollOffsetLines
+                    )
+                    if (window.drawableRows <= 0) return@Canvas
 
-                    for (screenRow in 0 until visibleRows) {
-                        val lineIdx = startIdx + screenRow
-                        if (lineIdx !in 0 until totalLines) continue
-                        val row = snap.lines[lineIdx]
-                        val y = verticalPadPx + screenRow * lineHeightPx
+                    clipRect {
+                        for (screenRow in 0 until window.drawableRows) {
+                            val lineIdx = window.startLineIdx + screenRow
+                            if (lineIdx !in 0 until totalLines) continue
+                            val row = snap.lines[lineIdx]
+                            val y = verticalPadPx + screenRow * lineHeightPx
+                            if (y < -lineHeightPx || y >= size.height) continue
 
-                        for (span in row.spans) {
-                            val inverse = (span.flags and TermStyleFlags.INVERSE) != 0
-                            val rawFg = if (span.fgArgb == VtTerminalEmulator.COLOR_DEFAULT) defaultFg else Color(span.fgArgb)
-                            val rawBg = if (span.bgArgb == VtTerminalEmulator.COLOR_DEFAULT) consoleBg else Color(span.bgArgb)
-                            val fg = if (inverse) rawBg else rawFg
-                            val bg = if (inverse) rawFg else rawBg
-                            val x = horizontalPadPx + span.startCol * charWidthPx
+                            for (span in row.spans) {
+                                val inverse = (span.flags and TermStyleFlags.INVERSE) != 0
+                                val rawFg = if (span.fgArgb == VtTerminalEmulator.COLOR_DEFAULT) defaultFg else Color(span.fgArgb)
+                                val rawBg = if (span.bgArgb == VtTerminalEmulator.COLOR_DEFAULT) consoleBg else Color(span.bgArgb)
+                                val fg = if (inverse) rawBg else rawFg
+                                val bg = if (inverse) rawFg else rawBg
+                                val x = horizontalPadPx + span.startCol * charWidthPx
+                                if (x >= size.width) continue
 
-                            if (bg != consoleBg) {
-                                drawRect(
-                                    color = bg,
-                                    topLeft = Offset(x, y),
-                                    size = Size(span.cellCount.coerceAtLeast(1) * charWidthPx, lineHeightPx)
-                                )
-                            }
+                                if (bg != consoleBg) {
+                                    drawRect(
+                                        color = bg,
+                                        topLeft = Offset(x, y),
+                                        size = Size(span.cellCount.coerceAtLeast(1) * charWidthPx, lineHeightPx)
+                                    )
+                                }
 
-                            if (span.text.isNotEmpty()) {
-                                val spanStyle = textStyle.copy(
-                                    color = if ((span.flags and TermStyleFlags.DIM) != 0) fg.copy(alpha = 0.65f) else fg,
-                                    fontWeight = if ((span.flags and TermStyleFlags.BOLD) != 0) FontWeight.Bold else FontWeight.Normal,
-                                    fontStyle = if ((span.flags and TermStyleFlags.ITALIC) != 0) FontStyle.Italic else FontStyle.Normal,
-                                    textDecoration = if ((span.flags and TermStyleFlags.UNDERLINE) != 0) TextDecoration.Underline else TextDecoration.None
-                                )
-                                drawText(
-                                    textMeasurer = textMeasurer,
-                                    text = span.text,
-                                    topLeft = Offset(x, y),
-                                    style = spanStyle
-                                )
+                                if (span.text.any { it != ' ' }) {
+                                    val spanStyle = textStyle.copy(
+                                        color = if ((span.flags and TermStyleFlags.DIM) != 0) fg.copy(alpha = 0.65f) else fg,
+                                        fontWeight = if ((span.flags and TermStyleFlags.BOLD) != 0) FontWeight.Bold else FontWeight.Normal,
+                                        fontStyle = if ((span.flags and TermStyleFlags.ITALIC) != 0) FontStyle.Italic else FontStyle.Normal,
+                                        textDecoration = if ((span.flags and TermStyleFlags.UNDERLINE) != 0) TextDecoration.Underline else TextDecoration.None
+                                    )
+                                    // Measure with unbounded constraints first so drawText never throws negative maxHeight/maxWidth
+                                    val layoutResult = textMeasurer.measure(
+                                        text = span.text,
+                                        style = spanStyle,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                    drawText(
+                                        textLayoutResult = layoutResult,
+                                        topLeft = Offset(x, y)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Draw live cursor block when attached at bottom
-                    if (effectiveScroll == 0 && snap.cursorVisible && activeTab?.isAlive == true) {
-                        val cx = horizontalPadPx + snap.cursorCol * charWidthPx
-                        val cy = verticalPadPx + snap.cursorRow * lineHeightPx
-                        drawRect(
-                            color = accentCyan.copy(alpha = 0.55f),
-                            topLeft = Offset(cx, cy),
-                            size = Size(charWidthPx, lineHeightPx)
-                        )
+                        // Draw live cursor block relative to visible window
+                        if (window.effectiveScroll == 0 && snap.cursorVisible && activeTab?.isAlive == true) {
+                            val cursorLineIdx = snap.scrollbackCount + snap.cursorRow
+                            val cursorScreenRow = cursorLineIdx - window.startLineIdx
+                            if (cursorScreenRow in 0 until window.drawableRows) {
+                                val cx = horizontalPadPx + snap.cursorCol * charWidthPx
+                                val cy = verticalPadPx + cursorScreenRow * lineHeightPx
+                                if (cx in 0f..size.width && cy in 0f..size.height) {
+                                    drawRect(
+                                        color = accentCyan.copy(alpha = 0.55f),
+                                        topLeft = Offset(cx, cy),
+                                        size = Size(charWidthPx, lineHeightPx)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
