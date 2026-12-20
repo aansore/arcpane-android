@@ -18,54 +18,79 @@ import androidx.compose.ui.unit.sp
 import dev.arcpane.files.data.ThemeMode
 
 private val LightColors = lightColorScheme(
-    primary = ArcBlueDark,
+    primary = ArcBlue,
     onPrimary = Color.White,
+    primaryContainer = Color(0xFFE0F2FE),
+    onPrimaryContainer = Color(0xFF0C4A6E),
     secondary = Color(0xFF0F766E),
+    secondaryContainer = Color(0xFFCCFBF1),
+    onSecondaryContainer = Color(0xFF115E59),
     background = LightBackground,
     surface = LightSurface,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = LightSurfaceElevated,
+    surfaceContainer = LightSurface,
+    surfaceContainerHigh = LightSurfaceVariant,
     surfaceVariant = LightSurfaceVariant,
     onBackground = LightOnSurface,
     onSurface = LightOnSurface,
     onSurfaceVariant = LightOnSurfaceVariant,
+    outlineVariant = LightOutline,
     error = Color(0xFFDC2626)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = ArcBlue,
+    primary = ArcCyan,
     onPrimary = Color(0xFF082F49),
+    primaryContainer = Color(0xFF0C4A6E),
+    onPrimaryContainer = Color(0xFFE0F2FE),
     secondary = ArcTeal,
+    secondaryContainer = Color(0xFF134E4A),
+    onSecondaryContainer = Color(0xFFCCFBF1),
     background = DarkBackground,
     surface = DarkSurface,
+    surfaceContainerLowest = DarkBackground,
+    surfaceContainerLow = Color(0xFF0C1425),
+    surfaceContainer = DarkSurfaceElevated,
+    surfaceContainerHigh = DarkSurfaceVariant,
     surfaceVariant = DarkSurfaceVariant,
     onBackground = DarkOnSurface,
     onSurface = DarkOnSurface,
     onSurfaceVariant = DarkOnSurfaceVariant,
+    outlineVariant = DarkOutline,
     error = ArcRed
 )
 
 private val OledColors = darkColorScheme(
-    primary = ArcBlue,
+    primary = ArcCyan,
     onPrimary = Color(0xFF082F49),
+    primaryContainer = Color(0xFF0A324C),
+    onPrimaryContainer = Color(0xFFE0F2FE),
     secondary = ArcTeal,
+    secondaryContainer = Color(0xFF0E3A37),
+    onSecondaryContainer = Color(0xFFCCFBF1),
     background = OledBackground,
     surface = OledSurface,
-    surfaceVariant = OledSurfaceVariant,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF080808),
-    surfaceContainer = Color(0xFF0D0D0D),
-    surfaceContainerHigh = Color(0xFF141414),
-    surfaceContainerHighest = Color(0xFF1C1C1C),
-    onBackground = Color(0xFFF1F5F9),
-    onSurface = Color(0xFFF1F5F9),
+    surfaceContainerLow = OledSurface,
+    surfaceContainer = OledSurfaceElevated,
+    surfaceContainerHigh = OledSurfaceVariant,
+    surfaceContainerHighest = Color(0xFF202633),
+    surfaceVariant = OledSurfaceVariant,
+    onBackground = Color(0xFFF8FAFC),
+    onSurface = Color(0xFFF8FAFC),
     onSurfaceVariant = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFF1F2735),
     error = ArcRed
 )
 
 private val ArcTypography = Typography(
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-    bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
+    labelLarge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp),
+    bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 18.sp),
     bodySmall = TextStyle(fontSize = 11.5.sp, lineHeight = 15.sp),
-    labelSmall = TextStyle(fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+    labelSmall = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace)
 )
 
 @Composable
@@ -88,9 +113,9 @@ fun ArcPaneTheme(
                     background = Color.Black,
                     surface = OledSurface,
                     surfaceContainerLowest = Color.Black,
-                    surfaceContainerLow = Color(0xFF080808),
-                    surfaceContainer = Color(0xFF0D0D0D),
-                    surfaceContainerHigh = Color(0xFF141414)
+                    surfaceContainerLow = OledSurface,
+                    surfaceContainer = OledSurfaceElevated,
+                    surfaceContainerHigh = OledSurfaceVariant
                 )
             } else {
                 OledColors

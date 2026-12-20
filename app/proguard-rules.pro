@@ -3,6 +3,7 @@
 -keep class dev.arcpane.files.vfs.root.ArcPaneRootService { *; }
 -keep class dev.arcpane.files.transfer.TransferService { *; }
 -keep class dev.arcpane.files.data.** { *; }
+-keep class dev.arcpane.files.terminal.** { *; }
 
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses

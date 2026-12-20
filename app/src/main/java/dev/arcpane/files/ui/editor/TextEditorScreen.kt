@@ -13,28 +13,35 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -60,8 +68,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -69,7 +80,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,37 +92,41 @@ import dev.arcpane.files.editor.text.LineEnding
 import dev.arcpane.files.editor.text.SupportedEncoding
 import dev.arcpane.files.editor.text.SyntaxHighlighter
 import dev.arcpane.files.editor.text.SyntaxLanguage
-import dev.arcpane.files.editor.text.TextMatch
+import dev.arcpane.files.editor.text.TextBlockOperations
 import dev.arcpane.files.editor.text.TokenType
-import org.koin.androidx.compose.koinViewModel
+import dev.arcpane.files.ui.explorer.ExplorerLogic
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TextEditorScreen(
-    fileUri: String,
+    fileUri: String?,
     forceReadOnly: Boolean,
     initialFontSize: Float,
     initialWordWrap: Boolean,
     onFontSizeChanged: (Float) -> Unit,
     onWordWrapChanged: (Boolean) -> Unit,
     onClose: () -> Unit,
-    viewModel: TextEditorViewModel = koinViewModel()
+    viewModel: TextEditorViewModel
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val tab = state.activeTab
     val snackbarHostState = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
-    val horizontalScroll = rememberScrollState()
+    val clipboard = LocalClipboardManager.current
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
 
     var showOverflow by remember { mutableStateOf(false) }
     var showEncodingDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
-    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var pendingCloseTabId by remember { mutableStateOf<String?>(null) }
 
     val dark = isSystemInDarkTheme() || MaterialTheme.colorScheme.background.red < 0.2f
 
     LaunchedEffect(fileUri) {
-        viewModel.openFile(fileUri, forceReadOnly, initialFontSize, initialWordWrap)
+        if (!fileUri.isNullOrBlank()) {
+            viewModel.openOrFocusFile(fileUri, forceReadOnly, initialFontSize, initialWordWrap)
+        }
     }
 
     LaunchedEffect(state.message, state.error) {
@@ -116,72 +135,74 @@ fun TextEditorScreen(
         viewModel.clearMessage()
     }
 
-    LaunchedEffect(state.scrollToLineRequest) {
-        val target = state.scrollToLineRequest ?: return@LaunchedEffect
-        if (target in state.lines.indices) {
-            listState.animateScrollToItem(target)
-        }
-        viewModel.clearScrollRequest()
-    }
+    // Back returns to Explorer while preserving open editor tabs!
+    BackHandler { onClose() }
 
-    val handleBack = {
-        if (state.isDirty) showUnsavedDialog = true else onClose()
+    val visualTransformation = remember(tab?.language, tab?.matches, tab?.currentMatchIdx, dark) {
+        val lang = tab?.language ?: SyntaxLanguage.PLAIN
+        val matches = tab?.matches.orEmpty()
+        val activeMatch = tab?.currentMatchIdx ?: -1
+        SyntaxVisualTransformation(lang, matches, activeMatch, dark)
     }
-
-    BackHandler { handleBack() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = handleBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Explorer")
                     }
                 },
                 title = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.fileName.ifEmpty { "Text Editor" },
+                                text = tab?.fileName ?: "Text Editor",
                                 style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            if (state.isDirty) {
-                                Text(
-                                    text = " *",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            if (tab?.isDirty == true) {
+                                Text(" *", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                             }
-                            if (state.isReadOnly) {
+                            if (tab?.isReadOnly == true) {
                                 Text(
-                                    text = " [RO]",
+                                    " [RO]",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
                         }
-                        Text(
-                            text = "${state.schemeLabel} • ${state.encoding.charsetName} • ${state.lineEnding.label} • ${state.language.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (tab != null) {
+                            Text(
+                                text = "${tab.schemeLabel} • ${tab.encoding.charsetName} • ${tab.lineEnding.label} • ${ExplorerLogic.formatSize(tab.totalBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.undo() }, enabled = state.canUndo && !state.isReadOnly) {
+                    IconButton(
+                        onClick = { viewModel.undo() },
+                        enabled = tab?.canUndo == true && tab.isReadOnly == false
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
                     }
-                    IconButton(onClick = { viewModel.redo() }, enabled = state.canRedo && !state.isReadOnly) {
+                    IconButton(
+                        onClick = { viewModel.redo() },
+                        enabled = tab?.canRedo == true && tab.isReadOnly == false
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                     }
                     IconButton(onClick = { viewModel.toggleSearchBar() }) {
                         Icon(Icons.Filled.Search, contentDescription = "Find & Replace")
                     }
                     IconButton(
-                        onClick = { viewModel.save() },
-                        enabled = !state.isReadOnly && !state.isSaving
+                        onClick = { viewModel.saveActiveTab() },
+                        enabled = tab != null && !tab.isReadOnly && !tab.isSaving
                     ) {
                         Icon(Icons.Filled.Save, contentDescription = "Save")
                     }
@@ -195,22 +216,22 @@ fun TextEditorScreen(
                                 onClick = { showOverflow = false; showGoToLineDialog = true }
                             )
                             DropdownMenuItem(
-                                text = { Text("Encoding (${state.encoding.charsetName})") },
+                                text = { Text("Encoding (${tab?.encoding?.charsetName ?: "UTF-8"})") },
                                 onClick = { showOverflow = false; showEncodingDialog = true }
                             )
                             DropdownMenuItem(
                                 text = {
-                                    val next = if (state.lineEnding == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
-                                    Text("Switch line ending to ${next.label}")
+                                    val next = if (tab?.lineEnding == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
+                                    Text("Line ending → ${next.label}")
                                 },
                                 onClick = {
                                     showOverflow = false
-                                    val next = if (state.lineEnding == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
+                                    val next = if (tab?.lineEnding == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
                                     viewModel.changeLineEnding(next)
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Syntax (${state.language.label})") },
+                                text = { Text("Syntax (${tab?.language?.label ?: "Plain"})") },
                                 onClick = { showOverflow = false; showLanguageDialog = true }
                             )
                             DropdownMenuItem(
@@ -246,16 +267,110 @@ fun TextEditorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
+            // Multi-Tab Strip
+            if (state.tabs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.tabs.forEach { t ->
+                        val active = t.tabId == tab?.tabId
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface,
+                            tonalElevation = if (active) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.selectTab(t.tabId) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(t.fileName)
+                                        if (t.isDirty) append(" •")
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Close tab",
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable {
+                                            if (t.isDirty) {
+                                                pendingCloseTabId = t.tabId
+                                            } else {
+                                                viewModel.closeTab(t.tabId)
+                                                if (state.tabs.size <= 1) onClose()
+                                            }
+                                        },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp)
+            }
+
+            // Large-file Chunk Pager Bar
+            if (tab != null && tab.chunkCount > 1) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = { viewModel.switchChunk(tab.chunkIndex - 1) },
+                            enabled = tab.chunkIndex > 0,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous chunk", modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "Chunk ${tab.chunkIndex + 1}/${tab.chunkCount}  •  Lines ${tab.chunkFirstLine}–${tab.chunkLastLine} (of ${tab.totalLines})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        IconButton(
+                            onClick = { viewModel.switchChunk(tab.chunkIndex + 1) },
+                            enabled = tab.chunkIndex < tab.chunkCount - 1,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Filled.ChevronRight, contentDescription = "Next chunk", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp)
+            }
+
             AnimatedVisibility(visible = state.showSearchBar) {
                 SearchReplaceBar(
                     query = state.searchQuery,
                     replace = state.replaceQuery,
                     caseSensitive = state.caseSensitive,
                     useRegex = state.useRegex,
-                    matchCount = state.matches.size,
-                    currentMatch = state.currentMatchIdx,
-                    isReadOnly = state.isReadOnly,
+                    matchCount = tab?.matches?.size ?: 0,
+                    currentMatch = tab?.currentMatchIdx ?: -1,
+                    isReadOnly = tab?.isReadOnly ?: true,
                     onQueryChange = { viewModel.updateSearchParams(query = it) },
                     onReplaceChange = { viewModel.updateSearchParams(replace = it) },
                     onToggleCase = { viewModel.updateSearchParams(caseSensitive = !state.caseSensitive) },
@@ -268,98 +383,148 @@ fun TextEditorScreen(
                 )
             }
 
-            if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            when {
+                tab == null -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("No file open", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-            } else {
-                val matchesByLine = remember(state.matches) {
-                    state.matches.groupBy { it.lineIndex }
+                tab.isLoading -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-                val gutterWidthDp = remember(state.lines.size) {
-                    val digits = state.lines.size.coerceAtLeast(1).toString().length
-                    (digits * 9 + 18).dp
-                }
-                val editorContentModifier = if (state.wordWrap) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier
-                        .fillMaxSize()
-                        .horizontalScroll(horizontalScroll)
-                }
-
-                val monoStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = state.fontSizeSp.sp,
-                    lineHeight = (state.fontSizeSp * 1.45f).sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                LazyColumn(
-                    state = listState,
-                    modifier = editorContentModifier
-                ) {
-                    itemsIndexed(
-                        items = state.lines,
-                        key = { idx, _ -> idx }
-                    ) { lineIdx, lineText ->
-                        val isActive = state.activeLineIndex == lineIdx && !state.isReadOnly
-                        val lineMatches = matchesByLine[lineIdx].orEmpty()
-                        val rowBg = when {
-                            isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                            lineMatches.isNotEmpty() -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
-                            else -> Color.Transparent
+                else -> {
+                    val monoStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = state.fontSizeSp.sp,
+                        lineHeight = (state.fontSizeSp * 1.48f).sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val lineCount = remember(tab.value.text) {
+                        tab.value.text.count { it == '\n' } + 1
+                    }
+                    val gutterText = remember(tab.chunkFirstLine, lineCount) {
+                        buildString {
+                            for (i in 0 until lineCount) {
+                                if (i > 0) append('\n')
+                                append(tab.chunkFirstLine + i)
+                            }
                         }
+                    }
+                    val gutterWidth = remember(tab.chunkLastLine, lineCount) {
+                        val digits = maxOf(tab.chunkLastLine, tab.chunkFirstLine + lineCount).toString().length
+                        (digits * 9 + 14).dp
+                    }
 
-                        Row(
+                    // Continuous cross-line BasicTextField with synchronized line-number gutter
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(vScroll)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = gutterText,
+                            style = monoStyle.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            ),
+                            textAlign = TextAlign.End,
                             modifier = Modifier
-                                .then(if (state.wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 900.dp))
-                                .background(rowBg)
-                                .clickable(enabled = !state.isReadOnly) { viewModel.selectLine(lineIdx) }
-                                .padding(vertical = 1.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Text(
-                                text = "${lineIdx + 1}",
-                                modifier = Modifier
-                                    .width(gutterWidthDp)
-                                    .padding(end = 8.dp),
-                                textAlign = TextAlign.End,
-                                style = monoStyle.copy(
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    fontSize = (state.fontSizeSp - 1.5f).coerceAtLeast(9f).sp
-                                )
-                            )
-
-                            if (isActive) {
-                                BasicTextField(
-                                    value = lineText,
-                                    onValueChange = { viewModel.updateLine(lineIdx, it) },
-                                    textStyle = monoStyle,
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.weight(1f, fill = state.wordWrap)
-                                )
-                                IconButton(
-                                    onClick = { viewModel.insertLineBelow(lineIdx) },
-                                    modifier = Modifier.size(22.dp)
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = "Insert line", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = { viewModel.deleteLine(lineIdx) },
-                                    modifier = Modifier.size(22.dp)
-                                ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete line", modifier = Modifier.size(16.dp))
-                                }
+                                .width(gutterWidth)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                                .padding(end = 6.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = if (state.wordWrap) {
+                                Modifier.weight(1f).padding(end = 10.dp)
                             } else {
-                                val highlighted = remember(lineText, state.language, lineMatches, dark) {
-                                    buildHighlightedLine(lineText, state.language, lineMatches, dark)
+                                Modifier.weight(1f).horizontalScroll(hScroll).padding(end = 24.dp)
+                            }
+                        ) {
+                            BasicTextField(
+                                value = tab.value,
+                                onValueChange = { viewModel.updateTextFieldValue(it) },
+                                textStyle = monoStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                visualTransformation = visualTransformation,
+                                modifier = if (state.wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 900.dp)
+                            )
+                        }
+                    }
+
+                    // Bottom block-editing & cursor status bar
+                    val cursorPos = remember(tab.value.text, tab.value.selection, tab.chunkFirstLine) {
+                        TextBlockOperations.cursorLineAndColumn(
+                            tab.value.text,
+                            tab.value.selection.end,
+                            tab.chunkFirstLine
+                        )
+                    }
+                    val selLen = kotlin.math.abs(tab.value.selection.end - tab.value.selection.start)
+
+                    Surface(tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                EditorBarBtn(Icons.Filled.SelectAll, "Lines") { viewModel.selectFullLines() }
+                                EditorBarBtn(Icons.Filled.ContentCopy, "Copy") {
+                                    val lo = minOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
+                                    val hi = maxOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
+                                    if (hi > lo) {
+                                        clipboard.setText(AnnotatedString(tab.value.text.substring(lo, hi)))
+                                    }
                                 }
+                                EditorBarBtn(Icons.Filled.ContentCut, "Cut", enabled = !tab.isReadOnly && selLen > 0) {
+                                    val lo = minOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
+                                    val hi = maxOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
+                                    if (hi > lo) {
+                                        clipboard.setText(AnnotatedString(tab.value.text.substring(lo, hi)))
+                                        viewModel.replaceSelection("")
+                                    }
+                                }
+                                EditorBarBtn(Icons.Filled.ContentPaste, "Paste", enabled = !tab.isReadOnly) {
+                                    val clip = clipboard.getText()?.text ?: return@EditorBarBtn
+                                    viewModel.replaceSelection(clip)
+                                }
+                                EditorBarBtn(Icons.Filled.FileCopy, "Dup", enabled = !tab.isReadOnly) {
+                                    viewModel.duplicateSelectedLines()
+                                }
+                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent", enabled = !tab.isReadOnly) {
+                                    viewModel.indentSelectedLines()
+                                }
+                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent", enabled = !tab.isReadOnly) {
+                                    viewModel.outdentSelectedLines()
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Text(
-                                    text = if (lineText.isEmpty()) AnnotatedString(" ") else highlighted,
-                                    style = monoStyle,
-                                    softWrap = state.wordWrap,
-                                    modifier = Modifier.padding(end = 16.dp)
+                                    text = "Ln ${cursorPos.lineOneBased}, Col ${cursorPos.columnOneBased}" +
+                                        if (selLen > 0) "  •  Sel $selLen" else "",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = tab.language.label,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -369,7 +534,7 @@ fun TextEditorScreen(
         }
     }
 
-    if (showEncodingDialog) {
+    if (showEncodingDialog && tab != null) {
         AlertDialog(
             onDismissRequest = { showEncodingDialog = false },
             title = { Text("Select Encoding") },
@@ -377,27 +542,19 @@ fun TextEditorScreen(
                 Column {
                     SupportedEncoding.entries.forEach { enc ->
                         TextButton(
-                            onClick = {
-                                viewModel.changeEncoding(enc)
-                                showEncodingDialog = false
-                            },
+                            onClick = { viewModel.changeEncoding(enc); showEncodingDialog = false },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = if (enc == state.encoding) "• ${enc.displayName}" else enc.displayName,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Text(if (enc == tab.encoding) "● ${enc.displayName}" else enc.displayName, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showEncodingDialog = false }) { Text("Close") }
-            }
+            confirmButton = { TextButton(onClick = { showEncodingDialog = false }) { Text("Close") } }
         )
     }
 
-    if (showLanguageDialog) {
+    if (showLanguageDialog && tab != null) {
         AlertDialog(
             onDismissRequest = { showLanguageDialog = false },
             title = { Text("Syntax Highlighting") },
@@ -405,31 +562,23 @@ fun TextEditorScreen(
                 Column {
                     SyntaxLanguage.entries.forEach { lang ->
                         TextButton(
-                            onClick = {
-                                viewModel.changeLanguage(lang)
-                                showLanguageDialog = false
-                            },
+                            onClick = { viewModel.changeLanguage(lang); showLanguageDialog = false },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = if (lang == state.language) "• ${lang.label}" else lang.label,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Text(if (lang == tab.language) "● ${lang.label}" else lang.label, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) { Text("Close") }
-            }
+            confirmButton = { TextButton(onClick = { showLanguageDialog = false }) { Text("Close") } }
         )
     }
 
-    if (showGoToLineDialog) {
+    if (showGoToLineDialog && tab != null) {
         var input by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showGoToLineDialog = false },
-            title = { Text("Go to line (1–${state.lines.size})") },
+            title = { Text("Go to line (1–${tab.totalLines})") },
             text = {
                 OutlinedTextField(
                     value = input,
@@ -445,24 +594,114 @@ fun TextEditorScreen(
                     showGoToLineDialog = false
                 }) { Text("Jump") }
             },
-            dismissButton = {
-                TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") } }
         )
     }
 
-    if (showUnsavedDialog) {
+    pendingCloseTabId?.let { closeId ->
+        val closingTab = state.tabs.firstOrNull { it.tabId == closeId }
         AlertDialog(
-            onDismissRequest = { showUnsavedDialog = false },
+            onDismissRequest = { pendingCloseTabId = null },
             title = { Text("Unsaved changes") },
-            text = { Text("Discard unsaved edits to ${state.fileName}?") },
+            text = { Text("Close '${closingTab?.fileName ?: ""}' and discard unsaved edits?") },
             confirmButton = {
-                TextButton(onClick = { showUnsavedDialog = false; onClose() }) { Text("Discard") }
+                TextButton(onClick = {
+                    pendingCloseTabId = null
+                    viewModel.closeTab(closeId)
+                    if (state.tabs.size <= 1) onClose()
+                }) { Text("Discard") }
             },
             dismissButton = {
-                TextButton(onClick = { showUnsavedDialog = false }) { Text("Keep Editing") }
+                TextButton(onClick = { pendingCloseTabId = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun EditorBarBtn(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            modifier = Modifier.size(14.dp),
+            tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
+        Text(
+            label,
+            fontSize = 10.5.sp,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
+    }
+}
+
+private class SyntaxVisualTransformation(
+    private val language: SyntaxLanguage,
+    private val matches: List<TextMatchRange>,
+    private val activeMatchIdx: Int,
+    private val darkTheme: Boolean
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (raw.isEmpty() || (language == SyntaxLanguage.PLAIN && matches.isEmpty())) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val highlighted = buildAnnotatedString {
+            append(raw)
+            if (language != SyntaxLanguage.PLAIN && raw.length <= 200_000) {
+                var offset = 0
+                val lines = raw.split('\n')
+                for (line in lines) {
+                    val spans = SyntaxHighlighter.tokenizeLine(line, language)
+                    for (span in spans) {
+                        val s = (offset + span.start).coerceIn(0, raw.length)
+                        val e = (offset + span.end).coerceIn(s, raw.length)
+                        if (e > s) {
+                            val color = when (span.type) {
+                                TokenType.KEYWORD -> if (darkTheme) Color(0xFF38BDF8) else Color(0xFF0369A1)
+                                TokenType.STRING -> if (darkTheme) Color(0xFF86EFAC) else Color(0xFF15803D)
+                                TokenType.NUMBER -> if (darkTheme) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                TokenType.COMMENT -> if (darkTheme) Color(0xFF64748B) else Color(0xFF6B7280)
+                                TokenType.TAG -> if (darkTheme) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+                                TokenType.KEY -> if (darkTheme) Color(0xFFC084FC) else Color(0xFF7E22CE)
+                                TokenType.VARIABLE -> if (darkTheme) Color(0xFFFB923C) else Color(0xFFC2410C)
+                                TokenType.HEADING -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+                            }
+                            addStyle(SpanStyle(color = color), s, e)
+                        }
+                    }
+                    offset += line.length + 1
+                }
+            }
+            matches.forEachIndexed { idx, m ->
+                val s = m.start.coerceIn(0, raw.length)
+                val e = m.end.coerceIn(s, raw.length)
+                if (e > s) {
+                    addStyle(
+                        SpanStyle(
+                            background = if (idx == activeMatchIdx) Color(0xFFF97316).copy(alpha = 0.65f)
+                            else Color(0xFFFBBF24).copy(alpha = 0.35f),
+                            color = Color.Black
+                        ),
+                        s,
+                        e
+                    )
+                }
+            }
+        }
+        return TransformedText(highlighted, OffsetMapping.Identity)
     }
 }
 
@@ -530,48 +769,5 @@ private fun SearchReplaceBar(
             TextButton(onClick = onReplaceAll, enabled = !isReadOnly && matchCount > 0) { Text("All") }
         }
         HorizontalDivider()
-    }
-}
-
-private fun buildHighlightedLine(
-    line: String,
-    language: SyntaxLanguage,
-    matches: List<TextMatch>,
-    darkTheme: Boolean
-): AnnotatedString {
-    val spans = SyntaxHighlighter.tokenizeLine(line, language)
-    if (spans.isEmpty() && matches.isEmpty()) return AnnotatedString(line)
-    return buildAnnotatedString {
-        append(line)
-        for (span in spans) {
-            val s = span.start.coerceIn(0, line.length)
-            val e = span.end.coerceIn(s, line.length)
-            if (e <= s) continue
-            val color = when (span.type) {
-                TokenType.KEYWORD -> if (darkTheme) Color(0xFF38BDF8) else Color(0xFF0369A1)
-                TokenType.STRING -> if (darkTheme) Color(0xFF86EFAC) else Color(0xFF15803D)
-                TokenType.NUMBER -> if (darkTheme) Color(0xFFFBBF24) else Color(0xFFB45309)
-                TokenType.COMMENT -> if (darkTheme) Color(0xFF64748B) else Color(0xFF6B7280)
-                TokenType.TAG -> if (darkTheme) Color(0xFF2DD4BF) else Color(0xFF0F766E)
-                TokenType.KEY -> if (darkTheme) Color(0xFFC084FC) else Color(0xFF7E22CE)
-                TokenType.VARIABLE -> if (darkTheme) Color(0xFFFB923C) else Color(0xFFC2410C)
-                TokenType.HEADING -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
-            }
-            addStyle(SpanStyle(color = color), s, e)
-        }
-        for (m in matches) {
-            val s = m.startCol.coerceIn(0, line.length)
-            val e = m.endCol.coerceIn(s, line.length)
-            if (e > s) {
-                addStyle(
-                    SpanStyle(
-                        background = Color(0xFFF59E0B).copy(alpha = 0.45f),
-                        color = Color.Black
-                    ),
-                    s,
-                    e
-                )
-            }
-        }
     }
 }

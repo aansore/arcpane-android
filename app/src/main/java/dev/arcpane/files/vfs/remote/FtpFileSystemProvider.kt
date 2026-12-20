@@ -50,7 +50,7 @@ class FtpFileSystemProvider(
         client.connectTimeout = 15_000
         client.defaultTimeout = 20_000
         client.setDataTimeout(Duration.ofSeconds(30))
-        client.controlKeepAliveTimeout = Duration.ofSeconds(30)
+        client.setControlKeepAliveTimeout(Duration.ofSeconds(30))
         client.connect(connection.host, connection.port)
 
         val reply = client.replyCode

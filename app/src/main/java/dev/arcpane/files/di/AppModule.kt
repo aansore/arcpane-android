@@ -3,6 +3,7 @@ package dev.arcpane.files.di
 import dev.arcpane.files.data.AndroidKeystoreCipherEngine
 import dev.arcpane.files.data.CipherEngine
 import dev.arcpane.files.data.ExternalOpenBridge
+import dev.arcpane.files.data.KnownHostsRepository
 import dev.arcpane.files.data.PreferencesRepository
 import dev.arcpane.files.data.RemoteConnectionRepository
 import dev.arcpane.files.editor.text.VfsEditorBridge
@@ -10,9 +11,12 @@ import dev.arcpane.files.transfer.TransferEngine
 import dev.arcpane.files.ui.editor.HexEditorViewModel
 import dev.arcpane.files.ui.editor.TextEditorViewModel
 import dev.arcpane.files.ui.explorer.ExplorerViewModel
+import dev.arcpane.files.ui.terminal.TerminalViewModel
 import dev.arcpane.files.vfs.VfsRegistry
 import dev.arcpane.files.vfs.archive.ArchiveFileSystemProvider
 import dev.arcpane.files.vfs.local.LocalFileSystemProvider
+import dev.arcpane.files.vfs.remote.InteractiveHostKeyCoordinator
+import dev.arcpane.files.vfs.remote.RemoteConnectionPool
 import dev.arcpane.files.vfs.root.RootFileSystemProvider
 import dev.arcpane.files.vfs.root.RootShellManager
 import org.koin.android.ext.koin.androidContext
@@ -42,11 +46,17 @@ val appModule = module {
     }
 
     single<CipherEngine> { AndroidKeystoreCipherEngine() }
+    single { KnownHostsRepository(File(androidContext().filesDir, "known_hosts.json")) }
+    single { InteractiveHostKeyCoordinator() }
+    single { RemoteConnectionPool() }
     single {
         RemoteConnectionRepository(
             storageFile = File(androidContext().filesDir, "connections.enc"),
             cipher = get(),
-            vfsRegistry = get()
+            vfsRegistry = get(),
+            connectionPool = get(),
+            knownHostsRepo = get(),
+            hostKeyPromptHandler = get<InteractiveHostKeyCoordinator>()
         )
     }
 
@@ -64,9 +74,12 @@ val appModule = module {
             transferEngine = get(),
             prefsRepo = get(),
             connectionRepo = get(),
+            knownHostsRepo = get(),
+            hostKeyCoordinator = get(),
             externalOpenBridge = get()
         )
     }
     viewModel { TextEditorViewModel(get()) }
     viewModel { HexEditorViewModel(get()) }
+    viewModel { TerminalViewModel() }
 }

@@ -10,11 +10,11 @@ import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.BookmarkEntry
 import dev.arcpane.files.data.ExternalMimeCategory
 import dev.arcpane.files.data.ExternalOpenBridge
+import dev.arcpane.files.data.KnownHostsRepository
 import dev.arcpane.files.data.PreferencesRepository
 import dev.arcpane.files.data.RemoteConnectionRepository
 import dev.arcpane.files.data.SortField
 import dev.arcpane.files.data.ThemeMode
-import dev.arcpane.files.transfer.ConflictAction
 import dev.arcpane.files.transfer.ConflictDecision
 import dev.arcpane.files.transfer.ConflictRequest
 import dev.arcpane.files.transfer.TransferEngine
@@ -31,8 +31,13 @@ import dev.arcpane.files.vfs.archive.ArchiveOperations
 import dev.arcpane.files.vfs.archive.ArchivePasswordRequiredException
 import dev.arcpane.files.vfs.archive.ZipCompressionPreset
 import dev.arcpane.files.vfs.remote.ConnectionTestResult
+import dev.arcpane.files.vfs.remote.InteractiveHostKeyCoordinator
 import dev.arcpane.files.vfs.remote.RemoteConnection
 import dev.arcpane.files.vfs.remote.RemoteConnectionTester
+import dev.arcpane.files.vfs.remote.SmbShareEnumerator
+import dev.arcpane.files.vfs.remote.SmbShareInfo
+import dev.arcpane.files.vfs.remote.SshHostKey
+import dev.arcpane.files.vfs.root.RootPathResolver
 import dev.arcpane.files.vfs.root.RootShellManager
 import dev.arcpane.files.vfs.root.RootStatus
 import kotlinx.coroutines.CompletableDeferred
@@ -53,7 +58,7 @@ data class PasswordPromptState(
     val containerUri: String,
     val targetDirUri: String?,
     val selectedInnerPaths: List<String>?,
-    val purpose: String, // "browse" | "extract_all" | "extract_selected"
+    val purpose: String,
     val paneId: PaneId
 )
 
@@ -64,6 +69,7 @@ data class ExplorerUiState(
     val activePane: PaneId = PaneId.LEFT,
     val rootStatus: RootStatus = RootStatus.UNKNOWN,
     val connections: List<RemoteConnection> = emptyList(),
+    val knownHosts: List<SshHostKey> = emptyList(),
     val transferTasks: List<TransferTask> = emptyList(),
     val showTransferSheet: Boolean = false,
     val conflictPrompt: ActiveConflictPrompt? = null,
@@ -75,6 +81,9 @@ data class ExplorerUiState(
     val showStoragePermissionBanner: Boolean = false,
     val testResult: ConnectionTestResult? = null,
     val isTestingConnection: Boolean = false,
+    val discoveredShares: List<SmbShareInfo> = emptyList(),
+    val isDiscoveringShares: Boolean = false,
+    val shareDiscoveryError: String? = null,
     val message: String? = null
 ) {
     val activePaneState: PaneState
@@ -100,6 +109,8 @@ class ExplorerViewModel(
     private val transferEngine: TransferEngine,
     private val prefsRepo: PreferencesRepository,
     private val connectionRepo: RemoteConnectionRepository,
+    private val knownHostsRepo: KnownHostsRepository,
+    private val hostKeyCoordinator: InteractiveHostKeyCoordinator,
     private val externalOpenBridge: ExternalOpenBridge
 ) : ViewModel() {
 
@@ -108,6 +119,7 @@ class ExplorerViewModel(
 
     init {
         viewModelScope.launch {
+            knownHostsRepo.load()
             connectionRepo.load()
             val initialPrefs = prefsRepo.preferences.first()
             val defaultUri = VfsUri.local(ExplorerUiState.defaultStoragePath())
@@ -135,33 +147,21 @@ class ExplorerViewModel(
             refreshPane(PaneId.RIGHT)
         }
 
-        // Silent root detection on startup
+        viewModelScope.launch { rootShell.probeRoot() }
         viewModelScope.launch {
-            rootShell.probeRoot()
+            rootShell.status.collect { status -> _uiState.update { it.copy(rootStatus = status) } }
         }
-
         viewModelScope.launch {
-            rootShell.status.collect { status ->
-                _uiState.update { it.copy(rootStatus = status) }
-            }
+            prefsRepo.preferences.collect { prefs -> _uiState.update { it.copy(preferences = prefs) } }
         }
-
         viewModelScope.launch {
-            prefsRepo.preferences.collect { prefs ->
-                _uiState.update { it.copy(preferences = prefs) }
-            }
+            connectionRepo.connections.collect { list -> _uiState.update { it.copy(connections = list) } }
         }
-
         viewModelScope.launch {
-            connectionRepo.connections.collect { list ->
-                _uiState.update { it.copy(connections = list) }
-            }
+            knownHostsRepo.keys.collect { list -> _uiState.update { it.copy(knownHosts = list) } }
         }
-
         viewModelScope.launch {
-            transferEngine.tasks.collect { tasks ->
-                _uiState.update { it.copy(transferTasks = tasks) }
-            }
+            transferEngine.tasks.collect { tasks -> _uiState.update { it.copy(transferTasks = tasks) } }
         }
     }
 
@@ -187,9 +187,7 @@ class ExplorerViewModel(
     }
 
     fun toggleDualPane() {
-        viewModelScope.launch {
-            prefsRepo.setDualPane(!_uiState.value.preferences.isDualPane)
-        }
+        viewModelScope.launch { prefsRepo.setDualPane(!_uiState.value.preferences.isDualPane) }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -201,9 +199,7 @@ class ExplorerViewModel(
     }
 
     fun toggleShowHidden() {
-        viewModelScope.launch {
-            prefsRepo.setShowHiddenFiles(!_uiState.value.preferences.showHiddenFiles)
-        }
+        viewModelScope.launch { prefsRepo.setShowHiddenFiles(!_uiState.value.preferences.showHiddenFiles) }
     }
 
     fun toggleRootMode() {
@@ -213,7 +209,15 @@ class ExplorerViewModel(
                 val ok = rootShell.probeRoot()
                 if (ok) {
                     prefsRepo.setRootEnabled(true)
-                    toast("Root access enabled")
+                    toast("Root mode enabled — Android/data unlocked")
+                    // Immediately escalate active pane if currently on a restricted path or permission error
+                    val active = _uiState.value.activePaneState
+                    val parsed = VfsUri.parse(active.currentUri)
+                    if (parsed.scheme == FileScheme.LOCAL &&
+                        (RootPathResolver.isAndroidRestrictedPath(parsed.path) || active.error != null)
+                    ) {
+                        navigateTo(active.id, VfsUri.root(parsed.path), pushHistory = false)
+                    }
                 } else {
                     prefsRepo.setRootEnabled(false)
                     toast("Root access unavailable on this device")
@@ -225,16 +229,26 @@ class ExplorerViewModel(
         }
     }
 
+    private fun resolveTargetUriWithRootEscalation(rawUri: String): String {
+        val parsed = VfsUri.parse(rawUri)
+        val rootReady = _uiState.value.preferences.rootEnabled && _uiState.value.rootStatus == RootStatus.AVAILABLE
+        if (rootReady && parsed.scheme == FileScheme.LOCAL && RootPathResolver.isAndroidRestrictedPath(parsed.path)) {
+            return VfsUri.root(parsed.path)
+        }
+        return rawUri
+    }
+
     fun navigateTo(paneId: PaneId, targetUri: String, pushHistory: Boolean = true) {
+        val effectiveUri = resolveTargetUriWithRootEscalation(targetUri)
         val pane = getPane(paneId)
-        val nextStack = if (pushHistory && pane.currentUri != targetUri) {
+        val nextStack = if (pushHistory && pane.currentUri != effectiveUri) {
             (pane.backStack + pane.currentUri).takeLast(64)
         } else {
             pane.backStack
         }
         updatePane(paneId) {
             it.copy(
-                currentUri = targetUri,
+                currentUri = effectiveUri,
                 selectedUris = emptySet(),
                 lastSelectedUri = null,
                 searchQuery = "",
@@ -276,28 +290,30 @@ class ExplorerViewModel(
     }
 
     fun navigateUp(paneId: PaneId) {
-        val pane = getPane(paneId)
-        val parent = VfsUri.parent(pane.currentUri) ?: return
+        val parent = VfsUri.parent(getPane(paneId).currentUri) ?: return
         navigateTo(paneId, parent, pushHistory = true)
     }
 
     fun refreshPane(paneId: PaneId) {
-        val uri = getPane(paneId).currentUri
+        val initialUri = resolveTargetUriWithRootEscalation(getPane(paneId).currentUri)
+        if (initialUri != getPane(paneId).currentUri) {
+            updatePane(paneId) { it.copy(currentUri = initialUri) }
+        }
         updatePane(paneId) { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             try {
-                val provider = vfsRegistry.providerForUri(uri)
-                val entries = provider.list(uri)
+                val provider = vfsRegistry.providerForUri(initialUri)
+                val entries = provider.list(initialUri)
                 updatePane(paneId) {
                     it.copy(entries = entries, isLoading = false, error = null)
                 }
             } catch (_: ArchivePasswordRequiredException) {
-                val parsed = VfsUri.parse(uri)
+                val parsed = VfsUri.parse(initialUri)
                 updatePane(paneId) { it.copy(isLoading = false, error = "Archive password required") }
                 _uiState.update {
                     it.copy(
                         passwordPrompt = PasswordPromptState(
-                            containerUri = parsed.archiveContainerUri ?: uri,
+                            containerUri = parsed.archiveContainerUri ?: initialUri,
                             targetDirUri = null,
                             selectedInnerPaths = null,
                             purpose = "browse",
@@ -306,11 +322,32 @@ class ExplorerViewModel(
                     )
                 }
             } catch (e: Throwable) {
+                val parsed = VfsUri.parse(initialUri)
+                val rootReady = _uiState.value.preferences.rootEnabled && _uiState.value.rootStatus == RootStatus.AVAILABLE
+                // Auto-escalate unreadable local directories to Root mode when enabled
+                if (rootReady && parsed.scheme == FileScheme.LOCAL) {
+                    val rootUri = VfsUri.root(parsed.path)
+                    try {
+                        val rootEntries = vfsRegistry.providerForUri(rootUri).list(rootUri)
+                        updatePane(paneId) {
+                            it.copy(
+                                currentUri = rootUri,
+                                entries = rootEntries,
+                                isLoading = false,
+                                error = null
+                            )
+                        }
+                        persistPane(paneId)
+                        return@launch
+                    } catch (rootErr: Throwable) {
+                        updatePane(paneId) {
+                            it.copy(isLoading = false, error = rootErr.message ?: e.message ?: "Unable to read directory")
+                        }
+                        return@launch
+                    }
+                }
                 updatePane(paneId) {
-                    it.copy(
-                        isLoading = false,
-                        error = e.message ?: "Unable to read directory"
-                    )
+                    it.copy(isLoading = false, error = e.message ?: "Unable to read directory")
                 }
             }
         }
@@ -443,9 +480,7 @@ class ExplorerViewModel(
             sources = selected,
             destinationDirUri = dstPane.currentUri,
             conflictResolver = { req -> awaitConflictDecision(req) },
-            onFinished = {
-                refreshPane(dstPane.id)
-            }
+            onFinished = { refreshPane(dstPane.id) }
         )
         clearSelection(srcPane.id)
         _uiState.update { it.copy(showTransferSheet = true) }
@@ -492,11 +527,8 @@ class ExplorerViewModel(
         viewModelScope.launch {
             runCatching {
                 vfsRegistry.providerForUri(parent).createDirectory(VfsUri.child(parent, name.trim()))
-            }.onSuccess {
-                refreshPane(paneId)
-            }.onFailure {
-                toast("Create folder failed: ${it.message}")
-            }
+            }.onSuccess { refreshPane(paneId) }
+                .onFailure { toast("Create folder failed: ${it.message}") }
         }
     }
 
@@ -506,11 +538,8 @@ class ExplorerViewModel(
         viewModelScope.launch {
             runCatching {
                 vfsRegistry.providerForUri(parent).createFile(VfsUri.child(parent, name.trim()))
-            }.onSuccess {
-                refreshPane(paneId)
-            }.onFailure {
-                toast("Create file failed: ${it.message}")
-            }
+            }.onSuccess { refreshPane(paneId) }
+                .onFailure { toast("Create file failed: ${it.message}") }
         }
     }
 
@@ -522,9 +551,7 @@ class ExplorerViewModel(
             }.onSuccess {
                 clearSelection(paneId)
                 refreshPane(paneId)
-            }.onFailure {
-                toast("Rename failed: ${it.message}")
-            }
+            }.onFailure { toast("Rename failed: ${it.message}") }
         }
     }
 
@@ -730,9 +757,55 @@ class ExplorerViewModel(
     fun testRemoteConnection(connection: RemoteConnection) {
         _uiState.update { it.copy(isTestingConnection = true, testResult = null) }
         viewModelScope.launch {
-            val res = RemoteConnectionTester.test(connection)
+            val res = RemoteConnectionTester.test(
+                connection = connection,
+                knownHostsRepo = knownHostsRepo,
+                hostKeyPromptHandler = hostKeyCoordinator
+            )
             _uiState.update { it.copy(isTestingConnection = false, testResult = res) }
         }
+    }
+
+    fun discoverSmbShares(connection: RemoteConnection) {
+        _uiState.update {
+            it.copy(isDiscoveringShares = true, discoveredShares = emptyList(), shareDiscoveryError = null)
+        }
+        viewModelScope.launch {
+            runCatching {
+                SmbShareEnumerator.discoverShares(connection, includeSpecial = false)
+            }.onSuccess { shares ->
+                _uiState.update {
+                    it.copy(
+                        isDiscoveringShares = false,
+                        discoveredShares = shares,
+                        shareDiscoveryError = if (shares.isEmpty()) "No public disk shares found" else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isDiscoveringShares = false,
+                        shareDiscoveryError = err.message ?: "Share discovery failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearDiscoveredShares() {
+        _uiState.update {
+            it.copy(discoveredShares = emptyList(), isDiscoveringShares = false, shareDiscoveryError = null)
+        }
+    }
+
+    fun removeKnownHost(host: String, port: Int) {
+        knownHostsRepo.remove(host, port)
+        toast("Removed trusted host key for $host")
+    }
+
+    fun clearAllKnownHosts() {
+        knownHostsRepo.clearAll()
+        toast("Cleared all trusted SSH host keys")
     }
 
     fun clearTestResult() {
@@ -754,6 +827,14 @@ class ExplorerViewModel(
 
     fun saveEditorWordWrap(wrap: Boolean) {
         viewModelScope.launch { prefsRepo.setEditorWordWrap(wrap) }
+    }
+
+    fun activeLocalDirForTerminal(): String {
+        val parsed = VfsUri.parse(_uiState.value.activePaneState.currentUri)
+        return when (parsed.scheme) {
+            FileScheme.LOCAL, FileScheme.ROOT -> parsed.path
+            else -> ExplorerUiState.defaultStoragePath()
+        }
     }
 
     fun toast(msg: String) {
