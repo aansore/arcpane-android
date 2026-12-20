@@ -1,5 +1,6 @@
 package dev.arcpane.files.ui.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -98,6 +99,8 @@ fun HexEditorScreen(
     val handleBack = {
         if (state.isDirty) showUnsavedDialog = true else onClose()
     }
+
+    BackHandler { handleBack() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },

@@ -293,7 +293,7 @@ fun ExplorerScreen(
                         "toggle" -> viewModel.toggleSelection(paneId, node.uri)
                         "text" -> onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
                         "hex" -> onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
-                        "open_with" -> viewModel.openExternal(node, dev.arcpane.files.data.ExternalMimeCategory.AUTO)
+                        "open_with" -> viewModel.showOpenWith(node)
                         "extract_other" -> {
                             val parsed = VfsUri.parse(node.uri)
                             val container = parsed.archiveContainerUri

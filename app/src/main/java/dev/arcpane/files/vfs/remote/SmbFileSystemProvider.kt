@@ -6,6 +6,7 @@ import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
+import com.hierynomus.security.bc.BCSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
@@ -46,6 +47,7 @@ class SmbFileSystemProvider(
 
     private fun buildClient(): SMBClient {
         val config = SmbConfig.builder()
+            .withSecurityProvider(BCSecurityProvider())
             .withTimeout(15, TimeUnit.SECONDS)
             .withSoTimeout(30, TimeUnit.SECONDS)
             .build()

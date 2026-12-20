@@ -60,7 +60,8 @@ object ExplorerLogic {
                     if (extCmp != 0) extCmp else a.name.compareTo(b.name, ignoreCase = true)
                 }
             }
-            if (ascending) base else -base
+            val ordered = if (ascending) base else -base
+            if (ordered != 0) ordered else a.name.compareTo(b.name, ignoreCase = true)
         }
         return filtered.sortedWith(comparator)
     }

@@ -359,6 +359,10 @@ class ExplorerViewModel(
         }
     }
 
+    fun showOpenWith(node: FileNode) {
+        _uiState.update { it.copy(openWithNode = node) }
+    }
+
     fun dismissOpenWith() {
         _uiState.update { it.copy(openWithNode = null) }
     }
