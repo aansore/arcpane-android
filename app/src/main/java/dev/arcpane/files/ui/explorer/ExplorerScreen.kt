@@ -296,12 +296,14 @@ fun ExplorerScreen(
                         "open_with" -> viewModel.openExternal(node, dev.arcpane.files.data.ExternalMimeCategory.AUTO)
                         "extract_other" -> {
                             val parsed = VfsUri.parse(node.uri)
-                            val container = parsed.archiveContainerUri ?: return@handleContextAction
-                            viewModel.extractArchive(
-                                archiveContainerUri = container,
-                                destDirUri = state.otherPaneState.currentUri,
-                                selectedInnerPaths = listOf(parsed.path)
-                            )
+                            val container = parsed.archiveContainerUri
+                            if (container != null) {
+                                viewModel.extractArchive(
+                                    archiveContainerUri = container,
+                                    destDirUri = state.otherPaneState.currentUri,
+                                    selectedInnerPaths = listOf(parsed.path)
+                                )
+                            }
                         }
                         "extract_here" -> viewModel.extractArchive(node.uri, state.activePaneState.currentUri)
                         "extract_all_other" -> viewModel.extractArchive(node.uri, state.otherPaneState.currentUri)
