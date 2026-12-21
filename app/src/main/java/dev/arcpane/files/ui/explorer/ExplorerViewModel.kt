@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.arcpane.files.data.AppLanguage
 import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.BookmarkEntry
 import dev.arcpane.files.data.ExternalMimeCategory
@@ -15,6 +16,7 @@ import dev.arcpane.files.data.PreferencesRepository
 import dev.arcpane.files.data.RemoteConnectionRepository
 import dev.arcpane.files.data.SortField
 import dev.arcpane.files.data.ThemeMode
+import dev.arcpane.files.ui.i18n.ArcStrings
 import dev.arcpane.files.transfer.ConflictDecision
 import dev.arcpane.files.transfer.ConflictRequest
 import dev.arcpane.files.transfer.TransferEngine
@@ -190,6 +192,13 @@ class ExplorerViewModel(
         viewModelScope.launch { prefsRepo.setDualPane(!_uiState.value.preferences.isDualPane) }
     }
 
+    private fun str(): ArcStrings = ArcStrings.resolve(_uiState.value.preferences.language)
+
+    fun setLanguage(language: AppLanguage) {
+        _uiState.update { it.copy(preferences = it.preferences.copy(language = language)) }
+        viewModelScope.launch { prefsRepo.setLanguage(language) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     }
@@ -209,7 +218,7 @@ class ExplorerViewModel(
                 val ok = rootShell.probeRoot()
                 if (ok) {
                     prefsRepo.setRootEnabled(true)
-                    toast("Root mode enabled — Android/data unlocked")
+                    toast(str().toastRootEnabled)
                     // Immediately escalate active pane if currently on a restricted path or permission error
                     val active = _uiState.value.activePaneState
                     val parsed = VfsUri.parse(active.currentUri)
@@ -220,11 +229,11 @@ class ExplorerViewModel(
                     }
                 } else {
                     prefsRepo.setRootEnabled(false)
-                    toast("Root access unavailable on this device")
+                    toast(str().toastRootUnavailable)
                 }
             } else {
                 prefsRepo.setRootEnabled(false)
-                toast("Root mode disabled")
+                toast(str().toastRootDisabled)
             }
         }
     }
@@ -309,7 +318,7 @@ class ExplorerViewModel(
                 }
             } catch (_: ArchivePasswordRequiredException) {
                 val parsed = VfsUri.parse(initialUri)
-                updatePane(paneId) { it.copy(isLoading = false, error = "Archive password required") }
+                updatePane(paneId) { it.copy(isLoading = false, error = str().errArchivePasswordRequired) }
                 _uiState.update {
                     it.copy(
                         passwordPrompt = PasswordPromptState(
@@ -341,13 +350,13 @@ class ExplorerViewModel(
                         return@launch
                     } catch (rootErr: Throwable) {
                         updatePane(paneId) {
-                            it.copy(isLoading = false, error = rootErr.message ?: e.message ?: "Unable to read directory")
+                            it.copy(isLoading = false, error = rootErr.message ?: e.message ?: str().errReadDirectory)
                         }
                         return@launch
                     }
                 }
                 updatePane(paneId) {
-                    it.copy(isLoading = false, error = e.message ?: "Unable to read directory")
+                    it.copy(isLoading = false, error = e.message ?: str().errReadDirectory)
                 }
             }
         }
@@ -391,7 +400,7 @@ class ExplorerViewModel(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
             } catch (e: Throwable) {
-                toast("No app found or open failed: ${e.message}")
+                toast(str().toastOpenFailed(e.message.orEmpty()))
             }
         }
     }
@@ -449,7 +458,7 @@ class ExplorerViewModel(
         val active = _uiState.value.activePaneState
         val otherId = if (_uiState.value.activePane == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
         navigateTo(otherId, active.currentUri)
-        toast("Synced other pane")
+        toast(str().toastSyncedOtherPane)
     }
 
     fun swapPanes() {
@@ -472,7 +481,7 @@ class ExplorerViewModel(
         val dstPane = _uiState.value.otherPaneState
         val selected = srcPane.entries.filter { it.uri in srcPane.selectedUris }
         if (selected.isEmpty()) {
-            toast("Select items first")
+            toast(str().toastSelectItemsFirst)
             return
         }
         TransferService.ensureStarted(context)
@@ -491,7 +500,7 @@ class ExplorerViewModel(
         val dstPane = _uiState.value.otherPaneState
         val selected = srcPane.entries.filter { it.uri in srcPane.selectedUris }
         if (selected.isEmpty()) {
-            toast("Select items first")
+            toast(str().toastSelectItemsFirst)
             return
         }
         TransferService.ensureStarted(context)
@@ -528,7 +537,7 @@ class ExplorerViewModel(
             runCatching {
                 vfsRegistry.providerForUri(parent).createDirectory(VfsUri.child(parent, name.trim()))
             }.onSuccess { refreshPane(paneId) }
-                .onFailure { toast("Create folder failed: ${it.message}") }
+                .onFailure { toast(str().toastCreateFolderFailed(it.message.orEmpty())) }
         }
     }
 
@@ -539,7 +548,7 @@ class ExplorerViewModel(
             runCatching {
                 vfsRegistry.providerForUri(parent).createFile(VfsUri.child(parent, name.trim()))
             }.onSuccess { refreshPane(paneId) }
-                .onFailure { toast("Create file failed: ${it.message}") }
+                .onFailure { toast(str().toastCreateFileFailed(it.message.orEmpty())) }
         }
     }
 
@@ -551,7 +560,7 @@ class ExplorerViewModel(
             }.onSuccess {
                 clearSelection(paneId)
                 refreshPane(paneId)
-            }.onFailure { toast("Rename failed: ${it.message}") }
+            }.onFailure { toast(str().toastRenameFailed(it.message.orEmpty())) }
         }
     }
 
@@ -588,7 +597,7 @@ class ExplorerViewModel(
             val ok = runCatching {
                 vfsRegistry.providerForUri(node.uri).chmod(node.uri, octalMode)
             }.getOrDefault(false)
-            toast(if (ok) "Permissions updated to %04o".format(octalMode) else "chmod failed")
+            toast(if (ok) str().toastChmodUpdated("%04o".format(octalMode)) else str().toastChmodFailed)
             refreshPane(_uiState.value.activePane)
         }
     }
@@ -606,7 +615,7 @@ class ExplorerViewModel(
         TransferService.ensureStarted(context)
         transferEngine.runManagedTask(
             operation = TransferOperation.COMPRESS,
-            title = "Zip $normalizedName",
+            title = str().taskZipTitle(normalizedName),
             totalItems = selected.size,
             block = { progress ->
                 ArchiveOperations.compressToZip(
@@ -633,7 +642,11 @@ class ExplorerViewModel(
     ) {
         TransferService.ensureStarted(context)
         val archiveName = VfsUri.name(archiveContainerUri)
-        val taskTitle = if (selectedInnerPaths == null) "Extract $archiveName" else "Extract ${selectedInnerPaths.size} item(s)"
+        val taskTitle = if (selectedInnerPaths == null) {
+            str().taskExtractTitle(archiveName)
+        } else {
+            str().taskExtractItemsTitle(selectedInnerPaths.size)
+        }
         transferEngine.runManagedTask(
             operation = TransferOperation.EXTRACT,
             title = taskTitle,
@@ -671,7 +684,7 @@ class ExplorerViewModel(
                             )
                         )
                     }
-                    throw IllegalStateException("Password required")
+                    throw IllegalStateException(str().errArchivePasswordRequired)
                 }
             },
             onFinished = {
@@ -725,12 +738,12 @@ class ExplorerViewModel(
         val title = VfsUri.name(active.currentUri).ifEmpty { active.currentUri }
         val existing = _uiState.value.preferences.bookmarks
         if (existing.any { it.uri == active.currentUri }) {
-            toast("Already bookmarked")
+            toast(str().toastAlreadyBookmarked)
             return
         }
         viewModelScope.launch {
             prefsRepo.setBookmarks(existing + BookmarkEntry(title = title, uri = active.currentUri))
-            toast("Bookmarked '$title'")
+            toast(str().toastBookmarked(title))
         }
     }
 
@@ -743,14 +756,14 @@ class ExplorerViewModel(
     fun saveRemoteConnection(connection: RemoteConnection) {
         viewModelScope.launch {
             connectionRepo.upsert(connection)
-            toast("Saved '${connection.name}'")
+            toast(str().toastConnectionSaved(connection.name))
         }
     }
 
     fun deleteRemoteConnection(connectionId: String) {
         viewModelScope.launch {
             connectionRepo.delete(connectionId)
-            toast("Connection removed")
+            toast(str().toastConnectionRemoved)
         }
     }
 
@@ -778,14 +791,14 @@ class ExplorerViewModel(
                     it.copy(
                         isDiscoveringShares = false,
                         discoveredShares = shares,
-                        shareDiscoveryError = if (shares.isEmpty()) "No public disk shares found" else null
+                        shareDiscoveryError = if (shares.isEmpty()) str().toastNoSharesFound else null
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isDiscoveringShares = false,
-                        shareDiscoveryError = err.message ?: "Share discovery failed"
+                        shareDiscoveryError = err.message ?: str().toastShareDiscoveryFailed(err.javaClass.simpleName)
                     )
                 }
             }
@@ -800,12 +813,12 @@ class ExplorerViewModel(
 
     fun removeKnownHost(host: String, port: Int) {
         knownHostsRepo.remove(host, port)
-        toast("Removed trusted host key for $host")
+        toast(str().toastRemovedKnownHost(host))
     }
 
     fun clearAllKnownHosts() {
         knownHostsRepo.clearAll()
-        toast("Cleared all trusted SSH host keys")
+        toast(str().toastClearedKnownHosts)
     }
 
     fun clearTestResult() {
@@ -818,7 +831,7 @@ class ExplorerViewModel(
 
     fun clearExternalCache() {
         val freed = externalOpenBridge.clearAllCache()
-        toast("Cleared ${ExplorerLogic.formatSize(freed)} cache")
+        toast(str().toastClearedCache(ExplorerLogic.formatSize(freed)))
     }
 
     fun saveEditorFontSize(sizeSp: Float) {

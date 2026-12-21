@@ -59,8 +59,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.arcpane.files.BuildConfig
+import dev.arcpane.files.data.AppLanguage
 import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.ThemeMode
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.VfsUri
 import dev.arcpane.files.vfs.remote.RemoteConnection
@@ -78,6 +80,7 @@ fun ExplorerDrawerContent(
     onOpenTerminal: (startAsRoot: Boolean) -> Unit,
     onToggleRoot: () -> Unit,
     onToggleHidden: () -> Unit,
+    onLanguageSelect: (AppLanguage) -> Unit,
     onThemeSelect: (ThemeMode) -> Unit,
     onDynamicColorToggle: (Boolean) -> Unit,
     onUiFontScaleChange: (Float) -> Unit,
@@ -92,6 +95,7 @@ fun ExplorerDrawerContent(
     onClearCache: () -> Unit,
     onCloseDrawer: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     val uiScale = LocalArcPaneUiScale.current
     val fontScale = uiScale.fontScale
     val iconScale = uiScale.iconScale
@@ -158,7 +162,7 @@ fun ExplorerDrawerContent(
                         }
                     }
                     Text(
-                        text = "Dual-Pane VFS • Root • PTY Terminal",
+                        text = strings.drawerSubtitle,
                         fontSize = (9.5f * fontScale).sp,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                     )
@@ -173,7 +177,7 @@ fun ExplorerDrawerContent(
                                 .clip(RoundedCornerShape(3.dp))
                         )
                         Text(
-                            text = "${ExplorerLogic.formatSize(used)} used of ${ExplorerLogic.formatSize(total)}",
+                            text = strings.storageUsedFormat(ExplorerLogic.formatSize(used), ExplorerLogic.formatSize(total)),
                             fontSize = (9f * fontScale).sp,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
@@ -183,11 +187,11 @@ fun ExplorerDrawerContent(
             }
 
             // Storage & Local Terminal
-            DrawerCard(title = "Workspace") {
+            DrawerCard(title = strings.sectionWorkspace) {
                 DrawerRow(
                     icon = Icons.Filled.Smartphone,
                     iconTint = MaterialTheme.colorScheme.primary,
-                    title = "Internal Storage",
+                    title = strings.internalStorage,
                     subtitle = storageRoot,
                     boxSizeDp = rowBoxSize.value,
                     iconSizeDp = rowIconSize.value,
@@ -196,7 +200,7 @@ fun ExplorerDrawerContent(
                 DrawerRow(
                     icon = Icons.Filled.Download,
                     iconTint = Color(0xFF34D399),
-                    title = "Downloads",
+                    title = strings.downloads,
                     subtitle = "$storageRoot/Download",
                     boxSizeDp = rowBoxSize.value,
                     iconSizeDp = rowIconSize.value,
@@ -205,8 +209,12 @@ fun ExplorerDrawerContent(
                 DrawerRow(
                     icon = Icons.Filled.Terminal,
                     iconTint = Color(0xFF2DD4BF),
-                    title = "Local Terminal",
-                    subtitle = if (rootStatus == RootStatus.AVAILABLE && preferences.rootEnabled) "Open PTY shell (sh / root#)" else "Open interactive PTY shell",
+                    title = strings.localTerminal,
+                    subtitle = if (rootStatus == RootStatus.AVAILABLE && preferences.rootEnabled) {
+                        strings.localTerminalRootSubtitle
+                    } else {
+                        strings.localTerminalSubtitle
+                    },
                     boxSizeDp = rowBoxSize.value,
                     iconSizeDp = rowIconSize.value,
                     onClick = {
@@ -217,7 +225,7 @@ fun ExplorerDrawerContent(
             }
 
             // Root Access
-            DrawerCard(title = "Root Access") {
+            DrawerCard(title = strings.sectionRootAccess) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -235,13 +243,13 @@ fun ExplorerDrawerContent(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text("Root Mode", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(strings.rootMode, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 text = when (rootStatus) {
-                                    RootStatus.AVAILABLE -> "Granted (/data/media ready)"
-                                    RootStatus.CHECKING -> "Detecting su..."
-                                    RootStatus.UNAVAILABLE -> "Not rooted"
-                                    RootStatus.UNKNOWN -> "Unknown"
+                                    RootStatus.AVAILABLE -> strings.rootGranted
+                                    RootStatus.CHECKING -> strings.rootChecking
+                                    RootStatus.UNAVAILABLE -> strings.rootUnavailable
+                                    RootStatus.UNKNOWN -> strings.rootUnknown
                                 },
                                 fontSize = (9.5f * fontScale).sp,
                                 color = if (rootStatus == RootStatus.AVAILABLE) MaterialTheme.colorScheme.primary
@@ -266,18 +274,18 @@ fun ExplorerDrawerContent(
 
             // Bookmarks
             DrawerCard(
-                title = "Bookmarks",
+                title = strings.sectionBookmarks,
                 trailing = {
                     TextButton(onClick = onAddBookmark) {
                         Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("Pin", fontSize = (10.5f * fontScale).sp)
+                        Text(strings.pin, fontSize = (10.5f * fontScale).sp)
                     }
                 }
             ) {
                 if (preferences.bookmarks.isEmpty()) {
                     Text(
-                        "Pin active folder for one-tap access",
+                        strings.emptyBookmarksHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -298,7 +306,7 @@ fun ExplorerDrawerContent(
                                 Text(bm.uri, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { onRemoveBookmark(bm.uri) }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove bookmark", modifier = Modifier.size(14.dp))
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = strings.removeBookmark, modifier = Modifier.size(14.dp))
                             }
                         }
                     }
@@ -307,16 +315,16 @@ fun ExplorerDrawerContent(
 
             // Remote Servers
             DrawerCard(
-                title = "Remote (FTP / SMB / SFTP)",
+                title = strings.sectionRemote,
                 trailing = {
                     IconButton(onClick = onAddConnection, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add connection", modifier = Modifier.size(17.dp))
+                        Icon(Icons.Filled.Add, contentDescription = strings.addConnection, modifier = Modifier.size(17.dp))
                     }
                 }
             ) {
                 if (connections.isEmpty()) {
                     Text(
-                        "Add FTP, FTPS, SMB2/3, or SFTP servers",
+                        strings.emptyRemoteHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -337,10 +345,10 @@ fun ExplorerDrawerContent(
                                 Text(conn.displayAddress(), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { onEditConnection(conn) }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit", modifier = Modifier.size(13.dp))
+                                Icon(Icons.Filled.Edit, contentDescription = strings.edit, modifier = Modifier.size(13.dp))
                             }
                             IconButton(onClick = { onDeleteConnection(conn.id) }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(13.dp))
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = strings.delete, modifier = Modifier.size(13.dp))
                             }
                         }
                     }
@@ -348,17 +356,17 @@ fun ExplorerDrawerContent(
                 DrawerRow(
                     icon = Icons.Filled.Key,
                     iconTint = Color(0xFF818CF8),
-                    title = "Trusted SSH Hosts",
-                    subtitle = "$knownHostsCount pinned TOFU fingerprint(s)",
+                    title = strings.trustedSshHosts,
+                    subtitle = strings.trustedSshHostsSubtitle(knownHostsCount),
                     boxSizeDp = rowBoxSize.value,
                     iconSizeDp = rowIconSize.value,
                     onClick = onOpenKnownHosts
                 )
             }
 
-            // Appearance & Cache (with stepper buttons, unclipped sliders, and live preview)
+            // Appearance & Settings (with language switcher, stepper buttons, unclipped sliders, and live preview)
             DrawerCard(
-                title = "Appearance & Cache",
+                title = strings.sectionAppearance,
                 trailing = {
                     TextButton(
                         onClick = {
@@ -366,10 +374,27 @@ fun ExplorerDrawerContent(
                             onUiIconSizeChange(AppPreferences.DEFAULT_UI_ICON_SIZE_DP)
                         }
                     ) {
-                        Text("Reset", fontSize = (10f * fontScale).sp)
+                        Text(strings.reset, fontSize = (10f * fontScale).sp)
                     }
                 }
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(strings.languageLabel, style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            val label = strings.languageLabel(lang)
+                            AssistChip(
+                                onClick = { onLanguageSelect(lang) },
+                                label = {
+                                    Text(
+                                        text = if (preferences.language == lang) "● $label" else label,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,7 +403,7 @@ fun ExplorerDrawerContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(rowIconSize))
                         Spacer(modifier = Modifier.width(7.dp))
-                        Text("Show hidden files", style = MaterialTheme.typography.bodyMedium)
+                        Text(strings.showHiddenFiles, style = MaterialTheme.typography.bodyMedium)
                     }
                     Switch(checked = preferences.showHiddenFiles, onCheckedChange = { onToggleHidden() })
                 }
@@ -387,7 +412,7 @@ fun ExplorerDrawerContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Dynamic Color (M3)", style = MaterialTheme.typography.bodyMedium)
+                    Text(strings.dynamicColor, style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = preferences.dynamicColor, onCheckedChange = onDynamicColorToggle)
                 }
 
@@ -423,7 +448,7 @@ fun ExplorerDrawerContent(
                         }
                         Column {
                             Text(
-                                text = "Documents",
+                                text = strings.previewSampleFolder,
                                 fontSize = (11f * fontScale).sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -443,7 +468,7 @@ fun ExplorerDrawerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Font Size", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.fontSize, style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = "${(preferences.uiFontScale * 100f).roundToInt()}%",
                             style = MaterialTheme.typography.labelSmall,
@@ -458,7 +483,7 @@ fun ExplorerDrawerContent(
                             onClick = { onUiFontScaleChange(preferences.uiFontScale - 0.05f) },
                             modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Decrease font", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Remove, contentDescription = strings.decreaseFont, modifier = Modifier.size(16.dp))
                         }
                         Slider(
                             value = preferences.uiFontScale,
@@ -471,7 +496,7 @@ fun ExplorerDrawerContent(
                             onClick = { onUiFontScaleChange(preferences.uiFontScale + 0.05f) },
                             modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Increase font", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Add, contentDescription = strings.increaseFont, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -482,7 +507,7 @@ fun ExplorerDrawerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Icon Size", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.iconSize, style = MaterialTheme.typography.bodySmall)
                         Text(
                             text = "${preferences.uiIconSizeDp.roundToInt()} dp",
                             style = MaterialTheme.typography.labelSmall,
@@ -497,7 +522,7 @@ fun ExplorerDrawerContent(
                             onClick = { onUiIconSizeChange(preferences.uiIconSizeDp - 2f) },
                             modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Decrease icon", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Remove, contentDescription = strings.decreaseIcon, modifier = Modifier.size(16.dp))
                         }
                         Slider(
                             value = preferences.uiIconSizeDp,
@@ -510,14 +535,14 @@ fun ExplorerDrawerContent(
                             onClick = { onUiIconSizeChange(preferences.uiIconSizeDp + 2f) },
                             modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Increase icon", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Add, contentDescription = strings.increaseIcon, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     ThemeMode.entries.forEach { mode ->
-                        val label = if (mode == ThemeMode.OLED) "OLED" else mode.label
+                        val label = strings.themeLabel(mode)
                         AssistChip(
                             onClick = { onThemeSelect(mode) },
                             label = {
@@ -532,8 +557,8 @@ fun ExplorerDrawerContent(
                 DrawerRow(
                     icon = Icons.Filled.CleaningServices,
                     iconTint = Color(0xFFFB7185),
-                    title = "Clear external cache",
-                    subtitle = "Remove staged remote/archive files",
+                    title = strings.clearExternalCache,
+                    subtitle = strings.clearExternalCacheSubtitle,
                     boxSizeDp = rowBoxSize.value,
                     iconSizeDp = rowIconSize.value,
                     onClick = onClearCache

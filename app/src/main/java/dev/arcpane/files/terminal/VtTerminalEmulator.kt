@@ -33,6 +33,7 @@ data class TerminalScreenSnapshot(
     val cursorRow: Int,
     val cursorCol: Int,
     val cursorVisible: Boolean,
+    val cursorChar: String = " ",
     val isAltScreen: Boolean,
     val title: String,
     val applicationCursorKeys: Boolean,
@@ -91,6 +92,16 @@ class VtTerminalEmulator(
             }
             flags = flags.copyOf(newCols)
             cols = newCols
+        }
+
+        fun isBlank(): Boolean {
+            for (i in 0 until cols) {
+                val cp = codePoints[i]
+                if (cp != ' '.code && cp != 0) return false
+                if (bg[i] != COLOR_DEFAULT) return false
+                if ((flags[i] and TermStyleFlags.INVERSE) != 0) return false
+            }
+            return true
         }
 
         fun render(): RenderedTerminalRow {
@@ -252,6 +263,11 @@ class VtTerminalEmulator(
         while (screen.size < targetRows) {
             screen.add(GridRow(targetCols))
         }
+        // First trim blank trailing rows below the active cursor so IME open/resize
+        // does not push row 0 (shell prompt + cursor) off-screen into scrollback.
+        while (screen.size > targetRows && screen.lastIndex > cursorRow && screen.last().isBlank()) {
+            screen.removeAt(screen.lastIndex)
+        }
         while (screen.size > targetRows) {
             if (pushScrollback) {
                 val top = screen.removeAt(0)
@@ -284,6 +300,20 @@ class VtTerminalEmulator(
         for (i in 0 until rows) {
             lines.add(screen[i].render())
         }
+        val curRowObj = screen.getOrNull(cursorRow.coerceIn(0, (rows - 1).coerceAtLeast(0)))
+        val safeCursorCol = cursorCol.coerceIn(0, (cols - 1).coerceAtLeast(0))
+        val curCp = if (curRowObj != null && safeCursorCol < curRowObj.codePoints.size) {
+            val w = curRowObj.widths[safeCursorCol].toInt()
+            if (w == 0 && safeCursorCol > 0) curRowObj.codePoints[safeCursorCol - 1]
+            else curRowObj.codePoints[safeCursorCol]
+        } else {
+            ' '.code
+        }
+        val cursorCharStr = if (curCp in 0x20..Character.MAX_CODE_POINT) {
+            String(Character.toChars(curCp))
+        } else {
+            " "
+        }
         TerminalScreenSnapshot(
             rows = rows,
             cols = cols,
@@ -292,6 +322,7 @@ class VtTerminalEmulator(
             cursorRow = cursorRow,
             cursorCol = cursorCol,
             cursorVisible = cursorVisible,
+            cursorChar = cursorCharStr,
             isAltScreen = isAltScreen,
             title = title,
             applicationCursorKeys = applicationCursorKeys,

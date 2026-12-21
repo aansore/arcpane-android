@@ -52,11 +52,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.arcpane.files.data.SortField
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
@@ -92,11 +96,14 @@ fun FilePane(
     onContextMenuAction: (FileNode, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalArcStrings.current
     val uiScale = LocalArcPaneUiScale.current
     val fontScale = uiScale.fontScale
     val iconScale = uiScale.iconScale
     val headerBtnSize = (22f * iconScale).coerceIn(20f, 30f).dp
     val headerIconSize = (13f * iconScale).coerceIn(11f, 20f).dp
+    val currentIsActive by rememberUpdatedState(isActive)
+    val currentOnActivate by rememberUpdatedState(onActivate)
     val borderColor by animateColorAsState(
         targetValue = if (isActive) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
@@ -126,7 +133,16 @@ fun FilePane(
                 shape = RoundedCornerShape(11.dp)
             )
             .clip(RoundedCornerShape(11.dp))
-            .clickable(onClick = onActivate)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (!currentIsActive && event.changes.any { it.pressed }) {
+                            currentOnActivate()
+                        }
+                    }
+                }
+            }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Active top highlight strip
@@ -173,7 +189,7 @@ fun FilePane(
 
                 if (canGoUp) {
                     IconButton(onClick = { onActivate(); onUpClick() }, modifier = Modifier.size(headerBtnSize)) {
-                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(headerIconSize))
+                        Icon(Icons.Filled.ArrowUpward, contentDescription = strings.up, modifier = Modifier.size(headerIconSize))
                     }
                 }
 
@@ -217,7 +233,7 @@ fun FilePane(
 
                 Box {
                     IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(headerBtnSize)) {
-                        Icon(Icons.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(headerIconSize))
+                        Icon(Icons.Filled.Sort, contentDescription = strings.sort, modifier = Modifier.size(headerIconSize))
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         SortField.entries.forEach { field ->
@@ -226,7 +242,7 @@ fun FilePane(
                                     val arrow = if (pane.sortField == field) {
                                         if (pane.sortAscending) " ↑" else " ↓"
                                     } else ""
-                                    Text("${field.label}$arrow")
+                                    Text("${strings.sortLabel(field)}$arrow")
                                 },
                                 onClick = {
                                     showSortMenu = false
@@ -239,7 +255,7 @@ fun FilePane(
                 }
 
                 IconButton(onClick = onRefresh, modifier = Modifier.size(headerBtnSize)) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", modifier = Modifier.size(headerIconSize))
+                    Icon(Icons.Filled.Refresh, contentDescription = strings.refresh, modifier = Modifier.size(headerIconSize))
                 }
             }
 
@@ -271,7 +287,7 @@ fun FilePane(
                     visibleEntries.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Empty folder",
+                                text = strings.emptyFolder,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -319,14 +335,14 @@ fun FilePane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (pane.isSelectionMode) "${pane.selectedUris.size} selected" else "$dirCount dir · $fileCount file",
+                    text = if (pane.isSelectionMode) strings.selectedCountLabel(pane.selectedUris.size) else strings.dirFileCount(dirCount, fileCount),
                     fontSize = (8.5f * fontScale).sp,
                     fontWeight = if (pane.isSelectionMode) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (pane.isSelectionMode) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${pane.sortField.label} ${if (pane.sortAscending) "↑" else "↓"}",
+                    text = "${strings.sortLabel(pane.sortField)} ${if (pane.sortAscending) "↑" else "↓"}",
                     fontSize = (8.5f * fontScale).sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -350,6 +366,7 @@ private fun FileRow(
     onRangeSelect: () -> Unit,
     onAction: (String) -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var showMenu by remember { mutableStateOf(false) }
 
     val rowBg = if (isSelected) {
@@ -431,7 +448,7 @@ private fun FileRow(
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
-                    contentDescription = "Actions",
+                    contentDescription = strings.actions,
                     modifier = Modifier.size(((if (compact) 13f else 15f) * rowIconScale).coerceIn(11f, 22f).dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                 )
@@ -439,30 +456,30 @@ private fun FileRow(
         }
 
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-            DropdownMenuItem(text = { Text("Select / Toggle") }, onClick = { showMenu = false; onAction("toggle") })
-            DropdownMenuItem(text = { Text("Range select here") }, onClick = { showMenu = false; onRangeSelect() })
+            DropdownMenuItem(text = { Text(strings.ctxSelectToggle) }, onClick = { showMenu = false; onAction("toggle") })
+            DropdownMenuItem(text = { Text(strings.ctxRangeSelect) }, onClick = { showMenu = false; onRangeSelect() })
             if (node.isDirectory && (node.scheme == FileScheme.LOCAL || node.scheme == FileScheme.ROOT)) {
-                DropdownMenuItem(text = { Text("Open Terminal here") }, onClick = { showMenu = false; onAction("terminal") })
+                DropdownMenuItem(text = { Text(strings.ctxOpenTerminalHere) }, onClick = { showMenu = false; onAction("terminal") })
             }
             if (!node.isDirectory) {
-                DropdownMenuItem(text = { Text("Open in Text Editor") }, onClick = { showMenu = false; onAction("text") })
-                DropdownMenuItem(text = { Text("Open in Hex Editor") }, onClick = { showMenu = false; onAction("hex") })
-                DropdownMenuItem(text = { Text("Open With...") }, onClick = { showMenu = false; onAction("open_with") })
+                DropdownMenuItem(text = { Text(strings.ctxOpenTextEditor) }, onClick = { showMenu = false; onAction("text") })
+                DropdownMenuItem(text = { Text(strings.ctxOpenHexEditor) }, onClick = { showMenu = false; onAction("hex") })
+                DropdownMenuItem(text = { Text(strings.ctxOpenWith) }, onClick = { showMenu = false; onAction("open_with") })
             }
             if (node.scheme == FileScheme.ARCHIVE) {
-                DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { showMenu = false; onAction("extract_other") })
+                DropdownMenuItem(text = { Text(strings.ctxExtractOther) }, onClick = { showMenu = false; onAction("extract_other") })
             } else if (!node.isDirectory && MimeTypeResolver.isBrowseableArchive(node.name)) {
-                DropdownMenuItem(text = { Text("Extract all to current pane") }, onClick = { showMenu = false; onAction("extract_here") })
-                DropdownMenuItem(text = { Text("Extract all to other pane") }, onClick = { showMenu = false; onAction("extract_all_other") })
+                DropdownMenuItem(text = { Text(strings.ctxExtractAllHere) }, onClick = { showMenu = false; onAction("extract_here") })
+                DropdownMenuItem(text = { Text(strings.ctxExtractAllOther) }, onClick = { showMenu = false; onAction("extract_all_other") })
             }
             if (!node.isReadOnly && node.scheme != FileScheme.ARCHIVE) {
-                DropdownMenuItem(text = { Text("Rename") }, onClick = { showMenu = false; onAction("rename") })
-                DropdownMenuItem(text = { Text("Delete") }, onClick = { showMenu = false; onAction("delete") })
+                DropdownMenuItem(text = { Text(strings.rename) }, onClick = { showMenu = false; onAction("rename") })
+                DropdownMenuItem(text = { Text(strings.delete) }, onClick = { showMenu = false; onAction("delete") })
             }
             if (node.scheme == FileScheme.ROOT || node.scheme == FileScheme.LOCAL || node.scheme == FileScheme.SFTP) {
-                DropdownMenuItem(text = { Text("Permissions (chmod)") }, onClick = { showMenu = false; onAction("chmod") })
+                DropdownMenuItem(text = { Text(strings.ctxPermissions) }, onClick = { showMenu = false; onAction("chmod") })
             }
-            DropdownMenuItem(text = { Text("Properties") }, onClick = { showMenu = false; onAction("properties") })
+            DropdownMenuItem(text = { Text(strings.ctxProperties) }, onClick = { showMenu = false; onAction("properties") })
         }
     }
 }
@@ -474,6 +491,7 @@ private fun FileThumbnailOrIcon(
     compact: Boolean,
     iconSizeDp: Float
 ) {
+    val strings = LocalArcStrings.current
     val boxSize = (if (compact) iconSizeDp else iconSizeDp + 4f).dp
     val iconSize = (boxSize.value * 0.62f).dp
     val corner = (boxSize.value * 0.28f).dp
@@ -487,7 +505,7 @@ private fun FileThumbnailOrIcon(
         ) {
             Icon(
                 imageVector = Icons.Filled.CheckCircle,
-                contentDescription = "Selected",
+                contentDescription = strings.selected,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(iconSize)
             )

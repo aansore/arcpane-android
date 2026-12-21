@@ -14,13 +14,18 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import dev.arcpane.files.data.AppLanguage
 import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.ThemeMode
+import dev.arcpane.files.ui.i18n.ArcStrings
+import dev.arcpane.files.ui.i18n.LocalArcStrings
+import java.util.Locale
 
 @Immutable
 data class ArcPaneUiScale(
@@ -118,6 +123,7 @@ fun ArcPaneTheme(
     dynamicColor: Boolean = true,
     uiFontScale: Float = AppPreferences.DEFAULT_UI_FONT_SCALE,
     uiIconSizeDp: Float = AppPreferences.DEFAULT_UI_ICON_SIZE_DP,
+    language: AppLanguage = AppLanguage.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -154,8 +160,14 @@ fun ArcPaneTheme(
     val clampedIcon = uiIconSizeDp.coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
     val typography = remember(clampedFont) { buildScaledTypography(clampedFont) }
     val uiScale = remember(clampedFont, clampedIcon) { ArcPaneUiScale(clampedFont, clampedIcon) }
+    val configuration = LocalConfiguration.current
+    val sysLocaleTag = configuration.locales[0]?.toLanguageTag() ?: Locale.getDefault().toLanguageTag()
+    val strings = remember(language, sysLocaleTag) { ArcStrings.resolve(language, sysLocaleTag) }
 
-    CompositionLocalProvider(LocalArcPaneUiScale provides uiScale) {
+    CompositionLocalProvider(
+        LocalArcPaneUiScale provides uiScale,
+        LocalArcStrings provides strings
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

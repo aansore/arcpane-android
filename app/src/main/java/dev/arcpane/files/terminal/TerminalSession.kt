@@ -230,6 +230,10 @@ class TerminalSession(
         }
     }
 
+    fun sendAlt(ch: Char) {
+        writeBytes(TerminalKeyEncoder.encodeAltChar(ch))
+    }
+
     fun sendSignal(signal: Int) {
         val h = handle ?: return
         scope.launch { runCatching { backend.sendSignal(h, signal) } }

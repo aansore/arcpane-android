@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.arcpane.files.editor.hex.HexDocumentEngine
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +72,7 @@ fun HexEditorScreen(
     viewModel: HexEditorViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalArcStrings.current
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val hScroll = rememberScrollState()
@@ -108,14 +110,14 @@ fun HexEditorScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = handleBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
                 title = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.fileName.ifEmpty { "Hex Editor" },
+                                text = state.fileName.ifEmpty { strings.hexEditorTitle },
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1
                             )
@@ -135,7 +137,7 @@ fun HexEditorScreen(
                             }
                         }
                         Text(
-                            text = "${state.schemeLabel} • ${state.fileLength} bytes • ${state.bytesPerRow}B/row",
+                            text = "${state.schemeLabel} • ${state.fileLength} B • ${state.bytesPerRow}B/row",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -146,22 +148,22 @@ fun HexEditorScreen(
                         Text("${state.bytesPerRow}B")
                     }
                     IconButton(onClick = { viewModel.undo() }, enabled = state.canUndo && !state.isReadOnly) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = strings.undo)
                     }
                     IconButton(onClick = { viewModel.redo() }, enabled = state.canRedo && !state.isReadOnly) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = strings.redo)
                     }
                     IconButton(onClick = { showGoToDialog = true }) {
-                        Icon(Icons.Filled.MyLocation, contentDescription = "Go to Offset")
+                        Icon(Icons.Filled.MyLocation, contentDescription = strings.goToOffset)
                     }
                     IconButton(onClick = { showSearchDialog = true }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                        Icon(Icons.Filled.Search, contentDescription = strings.search)
                     }
                     IconButton(
                         onClick = { viewModel.save() },
                         enabled = !state.isReadOnly && !state.isSaving
                     ) {
-                        Icon(Icons.Filled.Save, contentDescription = "Save")
+                        Icon(Icons.Filled.Save, contentDescription = strings.save)
                     }
                 }
             )
@@ -344,7 +346,7 @@ fun HexEditorScreen(
                                 )
                                 if (!state.isReadOnly) {
                                     TextButton(onClick = { useAsciiInput = !useAsciiInput }) {
-                                        Text(if (useAsciiInput) "HEX Pad" else "ASCII Input")
+                                        Text(if (useAsciiInput) strings.hexPad else strings.asciiInput)
                                     }
                                 }
                             }
@@ -365,7 +367,7 @@ fun HexEditorScreen(
                                                     asciiBuf = ""
                                                 }
                                             },
-                                            placeholder = { Text("Type ASCII char to overwrite") },
+                                            placeholder = { Text(strings.asciiInputPlaceholder) },
                                             singleLine = true,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -402,20 +404,20 @@ fun HexEditorScreen(
         var input by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showGoToDialog = false },
-            title = { Text("Go to Offset (Hex)") },
+            title = { Text(strings.goToOffsetTitle) },
             text = {
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("e.g. 1A40 or 0x100") },
+                    placeholder = { Text(strings.goToOffsetPlaceholder) },
                     singleLine = true
                 )
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.goToOffset(input); showGoToDialog = false }) { Text("Jump") }
+                TextButton(onClick = { viewModel.goToOffset(input); showGoToDialog = false }) { Text(strings.jump) }
             },
             dismissButton = {
-                TextButton(onClick = { showGoToDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showGoToDialog = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -425,7 +427,7 @@ fun HexEditorScreen(
         var query by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSearchDialog = false },
-            title = { Text("Search Binary") },
+            title = { Text(strings.searchBinaryTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TabRow(selectedTabIndex = tab) {
@@ -444,10 +446,10 @@ fun HexEditorScreen(
                 TextButton(onClick = {
                     if (tab == 0) viewModel.searchHex(query) else viewModel.searchAscii(query)
                     showSearchDialog = false
-                }) { Text("Find Next") }
+                }) { Text(strings.findNext) }
             },
             dismissButton = {
-                TextButton(onClick = { showSearchDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showSearchDialog = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -455,13 +457,13 @@ fun HexEditorScreen(
     if (showUnsavedDialog) {
         AlertDialog(
             onDismissRequest = { showUnsavedDialog = false },
-            title = { Text("Unsaved binary edits") },
-            text = { Text("Discard ${state.dirtyByteCount} modified byte(s) in ${state.fileName}?") },
+            title = { Text(strings.unsavedBinaryTitle) },
+            text = { Text(strings.unsavedBinaryMsg(state.dirtyByteCount, state.fileName)) },
             confirmButton = {
-                TextButton(onClick = { showUnsavedDialog = false; onClose() }) { Text("Discard") }
+                TextButton(onClick = { showUnsavedDialog = false; onClose() }) { Text(strings.discard) }
             },
             dismissButton = {
-                TextButton(onClick = { showUnsavedDialog = false }) { Text("Keep Editing") }
+                TextButton(onClick = { showUnsavedDialog = false }) { Text(strings.keepEditing) }
             }
         )
     }

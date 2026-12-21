@@ -95,6 +95,7 @@ import dev.arcpane.files.editor.text.SyntaxLanguage
 import dev.arcpane.files.editor.text.TextBlockOperations
 import dev.arcpane.files.editor.text.TokenType
 import dev.arcpane.files.ui.explorer.ExplorerLogic
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +110,7 @@ fun TextEditorScreen(
     viewModel: TextEditorViewModel
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalArcStrings.current
     val tab = state.activeTab
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
@@ -151,14 +153,14 @@ fun TextEditorScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Explorer")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backToExplorer)
                     }
                 },
                 title = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = tab?.fileName ?: "Text Editor",
+                                text = tab?.fileName ?: strings.textEditorTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -189,40 +191,40 @@ fun TextEditorScreen(
                         onClick = { viewModel.undo() },
                         enabled = tab?.canUndo == true && tab.isReadOnly == false
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = strings.undo)
                     }
                     IconButton(
                         onClick = { viewModel.redo() },
                         enabled = tab?.canRedo == true && tab.isReadOnly == false
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = strings.redo)
                     }
                     IconButton(onClick = { viewModel.toggleSearchBar() }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Find & Replace")
+                        Icon(Icons.Filled.Search, contentDescription = strings.findReplace)
                     }
                     IconButton(
                         onClick = { viewModel.saveActiveTab() },
                         enabled = tab != null && !tab.isReadOnly && !tab.isSaving
                     ) {
-                        Icon(Icons.Filled.Save, contentDescription = "Save")
+                        Icon(Icons.Filled.Save, contentDescription = strings.save)
                     }
                     Box {
                         IconButton(onClick = { showOverflow = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                            Icon(Icons.Filled.MoreVert, contentDescription = strings.more)
                         }
                         DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
                             DropdownMenuItem(
-                                text = { Text("Go to line...") },
+                                text = { Text(strings.goToLineEllipsis) },
                                 onClick = { showOverflow = false; showGoToLineDialog = true }
                             )
                             DropdownMenuItem(
-                                text = { Text("Encoding (${tab?.encoding?.charsetName ?: "UTF-8"})") },
+                                text = { Text(strings.encodingMenu(tab?.encoding?.charsetName ?: "UTF-8")) },
                                 onClick = { showOverflow = false; showEncodingDialog = true }
                             )
                             DropdownMenuItem(
                                 text = {
                                     val next = if (tab?.lineEnding == LineEnding.LF) LineEnding.CRLF else LineEnding.LF
-                                    Text("Line ending → ${next.label}")
+                                    Text(strings.lineEndingMenu(next.label))
                                 },
                                 onClick = {
                                     showOverflow = false
@@ -231,11 +233,11 @@ fun TextEditorScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Syntax (${tab?.language?.label ?: "Plain"})") },
+                                text = { Text(strings.syntaxMenu(tab?.language?.label ?: "Plain")) },
                                 onClick = { showOverflow = false; showLanguageDialog = true }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (state.wordWrap) "Word Wrap: ON" else "Word Wrap: OFF") },
+                                text = { Text(if (state.wordWrap) strings.wordWrapOn else strings.wordWrapOff) },
                                 onClick = {
                                     showOverflow = false
                                     val next = !state.wordWrap
@@ -244,14 +246,14 @@ fun TextEditorScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Font size +") },
+                                text = { Text(strings.fontSizePlus) },
                                 onClick = {
                                     viewModel.adjustFontSize(1f)
                                     onFontSizeChanged((state.fontSizeSp + 1f).coerceIn(9f, 26f))
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Font size -") },
+                                text = { Text(strings.fontSizeMinus) },
                                 onClick = {
                                     viewModel.adjustFontSize(-1f)
                                     onFontSizeChanged((state.fontSizeSp - 1f).coerceIn(9f, 26f))
@@ -308,7 +310,7 @@ fun TextEditorScreen(
                                 )
                                 Icon(
                                     Icons.Filled.Close,
-                                    contentDescription = "Close tab",
+                                    contentDescription = strings.closeTab,
                                     modifier = Modifier
                                         .size(14.dp)
                                         .clickable {
@@ -343,10 +345,10 @@ fun TextEditorScreen(
                             enabled = tab.chunkIndex > 0,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous chunk", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.ChevronLeft, contentDescription = strings.prevChunk, modifier = Modifier.size(18.dp))
                         }
                         Text(
-                            text = "Chunk ${tab.chunkIndex + 1}/${tab.chunkCount}  •  Lines ${tab.chunkFirstLine}–${tab.chunkLastLine} (of ${tab.totalLines})",
+                            text = strings.chunkStatus(tab.chunkIndex + 1, tab.chunkCount, tab.chunkFirstLine, tab.chunkLastLine, tab.totalLines),
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace
                         )
@@ -355,7 +357,7 @@ fun TextEditorScreen(
                             enabled = tab.chunkIndex < tab.chunkCount - 1,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Filled.ChevronRight, contentDescription = "Next chunk", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = strings.nextChunk, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -386,7 +388,7 @@ fun TextEditorScreen(
             when {
                 tab == null -> {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("No file open", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.noFileOpen, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 tab.isLoading -> {
@@ -476,15 +478,15 @@ fun TextEditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                EditorBarBtn(Icons.Filled.SelectAll, "Lines") { viewModel.selectFullLines() }
-                                EditorBarBtn(Icons.Filled.ContentCopy, "Copy") {
+                                EditorBarBtn(Icons.Filled.SelectAll, strings.editorLines) { viewModel.selectFullLines() }
+                                EditorBarBtn(Icons.Filled.ContentCopy, strings.editorCopy) {
                                     val lo = minOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
                                     val hi = maxOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
                                     if (hi > lo) {
                                         clipboard.setText(AnnotatedString(tab.value.text.substring(lo, hi)))
                                     }
                                 }
-                                EditorBarBtn(Icons.Filled.ContentCut, "Cut", enabled = !tab.isReadOnly && selLen > 0) {
+                                EditorBarBtn(Icons.Filled.ContentCut, strings.editorCut, enabled = !tab.isReadOnly && selLen > 0) {
                                     val lo = minOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
                                     val hi = maxOf(tab.value.selection.start, tab.value.selection.end).coerceIn(0, tab.value.text.length)
                                     if (hi > lo) {
@@ -492,17 +494,17 @@ fun TextEditorScreen(
                                         viewModel.replaceSelection("")
                                     }
                                 }
-                                EditorBarBtn(Icons.Filled.ContentPaste, "Paste", enabled = !tab.isReadOnly) {
+                                EditorBarBtn(Icons.Filled.ContentPaste, strings.editorPaste, enabled = !tab.isReadOnly) {
                                     val clip = clipboard.getText()?.text ?: return@EditorBarBtn
                                     viewModel.replaceSelection(clip)
                                 }
-                                EditorBarBtn(Icons.Filled.FileCopy, "Dup", enabled = !tab.isReadOnly) {
+                                EditorBarBtn(Icons.Filled.FileCopy, strings.editorDup, enabled = !tab.isReadOnly) {
                                     viewModel.duplicateSelectedLines()
                                 }
-                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent", enabled = !tab.isReadOnly) {
+                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, strings.editorIndent, enabled = !tab.isReadOnly) {
                                     viewModel.indentSelectedLines()
                                 }
-                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent", enabled = !tab.isReadOnly) {
+                                EditorBarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, strings.editorOutdent, enabled = !tab.isReadOnly) {
                                     viewModel.outdentSelectedLines()
                                 }
                             }
@@ -514,8 +516,8 @@ fun TextEditorScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Ln ${cursorPos.lineOneBased}, Col ${cursorPos.columnOneBased}" +
-                                        if (selLen > 0) "  •  Sel $selLen" else "",
+                                    text = strings.editorLnCol(cursorPos.lineOneBased, cursorPos.columnOneBased) +
+                                        if (selLen > 0) strings.editorSelCount(selLen) else "",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -537,7 +539,7 @@ fun TextEditorScreen(
     if (showEncodingDialog && tab != null) {
         AlertDialog(
             onDismissRequest = { showEncodingDialog = false },
-            title = { Text("Select Encoding") },
+            title = { Text(strings.selectEncodingTitle) },
             text = {
                 Column {
                     SupportedEncoding.entries.forEach { enc ->
@@ -550,14 +552,14 @@ fun TextEditorScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showEncodingDialog = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { showEncodingDialog = false }) { Text(strings.close) } }
         )
     }
 
     if (showLanguageDialog && tab != null) {
         AlertDialog(
             onDismissRequest = { showLanguageDialog = false },
-            title = { Text("Syntax Highlighting") },
+            title = { Text(strings.syntaxHighlightingTitle) },
             text = {
                 Column {
                     SyntaxLanguage.entries.forEach { lang ->
@@ -570,7 +572,7 @@ fun TextEditorScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showLanguageDialog = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { showLanguageDialog = false }) { Text(strings.close) } }
         )
     }
 
@@ -578,12 +580,12 @@ fun TextEditorScreen(
         var input by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showGoToLineDialog = false },
-            title = { Text("Go to line (1–${tab.totalLines})") },
+            title = { Text(strings.goToLineTitle(tab.totalLines)) },
             text = {
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it.filter(Char::isDigit) },
-                    label = { Text("Line number") },
+                    label = { Text(strings.lineNumberLabel) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
@@ -592,9 +594,9 @@ fun TextEditorScreen(
                 TextButton(onClick = {
                     input.toIntOrNull()?.let { viewModel.requestGoToLine(it) }
                     showGoToLineDialog = false
-                }) { Text("Jump") }
+                }) { Text(strings.jump) }
             },
-            dismissButton = { TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showGoToLineDialog = false }) { Text(strings.cancel) } }
         )
     }
 
@@ -602,17 +604,17 @@ fun TextEditorScreen(
         val closingTab = state.tabs.firstOrNull { it.tabId == closeId }
         AlertDialog(
             onDismissRequest = { pendingCloseTabId = null },
-            title = { Text("Unsaved changes") },
-            text = { Text("Close '${closingTab?.fileName ?: ""}' and discard unsaved edits?") },
+            title = { Text(strings.unsavedChangesTitle) },
+            text = { Text(strings.unsavedChangesMsg(closingTab?.fileName.orEmpty())) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingCloseTabId = null
                     viewModel.closeTab(closeId)
                     if (state.tabs.size <= 1) onClose()
-                }) { Text("Discard") }
+                }) { Text(strings.discard) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingCloseTabId = null }) { Text("Cancel") }
+                TextButton(onClick = { pendingCloseTabId = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -724,6 +726,7 @@ private fun SearchReplaceBar(
     onReplaceAll: () -> Unit,
     onClose: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -735,7 +738,7 @@ private fun SearchReplaceBar(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Find") },
+                placeholder = { Text(strings.findPlaceholder) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -744,20 +747,20 @@ private fun SearchReplaceBar(
                 style = MaterialTheme.typography.labelSmall
             )
             IconButton(onClick = onPrev, enabled = matchCount > 0, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Previous")
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = strings.previous)
             }
             IconButton(onClick = onNext, enabled = matchCount > 0, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next")
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = strings.next)
             }
             IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = "Close")
+                Icon(Icons.Filled.Close, contentDescription = strings.close)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(
                 value = replace,
                 onValueChange = onReplaceChange,
-                placeholder = { Text("Replace") },
+                placeholder = { Text(strings.replacePlaceholder) },
                 singleLine = true,
                 enabled = !isReadOnly,
                 modifier = Modifier.weight(1f)
@@ -765,8 +768,8 @@ private fun SearchReplaceBar(
             FilterChip(selected = caseSensitive, onClick = onToggleCase, label = { Text("Aa") })
             FilterChip(selected = useRegex, onClick = onToggleRegex, label = { Text(".*") })
             Spacer(modifier = Modifier.width(2.dp))
-            TextButton(onClick = onReplaceOne, enabled = !isReadOnly && matchCount > 0) { Text("One") }
-            TextButton(onClick = onReplaceAll, enabled = !isReadOnly && matchCount > 0) { Text("All") }
+            TextButton(onClick = onReplaceOne, enabled = !isReadOnly && matchCount > 0) { Text(strings.replaceOne) }
+            TextButton(onClick = onReplaceAll, enabled = !isReadOnly && matchCount > 0) { Text(strings.replaceAll) }
         }
         HorizontalDivider()
     }

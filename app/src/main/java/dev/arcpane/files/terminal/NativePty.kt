@@ -168,4 +168,7 @@ object TerminalKeyEncoder {
             else -> null
         }
     }
+
+    fun encodeAltChar(ch: Char): ByteArray =
+        byteArrayOf(0x1B) + ch.toString().toByteArray(Charsets.UTF_8)
 }

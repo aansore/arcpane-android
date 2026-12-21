@@ -104,4 +104,30 @@ class VtTerminalEmulatorTest {
         assertTrue(resized.cursorRow in 0..4)
         assertTrue(resized.cursorCol in 0..29)
     }
+
+    @Test
+    fun shrinkResizeTrimsBlankBottomRowsKeepingPromptAndCursorVisible() {
+        val emu = VtTerminalEmulator(initialRows = 40, initialCols = 80)
+        emu.feedText("/storage/emulated/0 $ ls")
+        emu.feedText("\u001B[1;23H") // place cursor on 'l'
+        assertEquals("l", emu.snapshot().cursorChar)
+
+        // Simulate soft keyboard opening (40 rows -> 16 rows)
+        emu.resize(newRows = 16, newCols = 80)
+        val snap = emu.snapshot()
+        assertEquals(16, snap.rows)
+        assertEquals(0, snap.scrollbackCount)
+        assertEquals(0, snap.cursorRow)
+        assertEquals(22, snap.cursorCol)
+        assertEquals("l", snap.cursorChar)
+        assertEquals("/storage/emulated/0 $ ls", snap.lines[0].plain)
+    }
+
+    @Test
+    fun encodesAltCharWithEscapePrefix() {
+        val bytes = TerminalKeyEncoder.encodeAltChar('b')
+        assertEquals(2, bytes.size)
+        assertEquals(0x1B.toByte(), bytes[0])
+        assertEquals('b'.code.toByte(), bytes[1])
+    }
 }

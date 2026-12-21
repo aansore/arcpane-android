@@ -1,9 +1,8 @@
-# Keep ArcPane models, serialization, and Android components
--keep class dev.arcpane.files.vfs.remote.** { *; }
+-optimizationpasses 3
+
+# Keep ArcPane Android components and JNI native methods
 -keep class dev.arcpane.files.vfs.root.ArcPaneRootService { *; }
 -keep class dev.arcpane.files.transfer.TransferService { *; }
--keep class dev.arcpane.files.data.** { *; }
--keep class dev.arcpane.files.terminal.** { *; }
 -keep class dev.arcpane.files.terminal.NativePty {
     native <methods>;
     *;
@@ -33,26 +32,32 @@
 -keep class com.topjohnwu.superuser.** { *; }
 -dontwarn com.topjohnwu.superuser.**
 
-# SMBJ + MBassador + BouncyCastle
--keep class com.hierynomus.** { *; }
+# SMBJ + MBassador + targeted BouncyCastle lightweight crypto (avoids bundling ~4,000 unused PQC/JCA classes)
 -keep class net.engio.mbassy.** { *; }
--keep class org.bouncycastle.** { *; }
+-keepclassmembers class com.hierynomus.** {
+    @net.engio.mbassy.listener.Handler *;
+}
+-keep class com.hierynomus.security.bc.** { *; }
+-keep class com.hierynomus.smbj.event.** { *; }
+-keep class com.hierynomus.msfscc.fileinformation.** { *; }
+-keep class org.bouncycastle.crypto.digests.** { *; }
+-keep class org.bouncycastle.crypto.macs.** { *; }
+-keep class org.bouncycastle.crypto.engines.AESEngine { *; }
+-keep class org.bouncycastle.crypto.engines.RC4Engine { *; }
+-keep class org.bouncycastle.crypto.modes.GCMBlockCipher { *; }
+-keep class org.bouncycastle.crypto.modes.CCMBlockCipher { *; }
+-keep class org.bouncycastle.crypto.generators.KDFCounterBytesGenerator { *; }
 -dontwarn com.hierynomus.**
 -dontwarn net.engio.mbassy.**
 -dontwarn org.bouncycastle.**
 
-# JSch (mwiede fork)
+# JSch (mwiede fork uses reflection for SSH ciphers/KEX/hostkeys)
 -keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**
 -dontwarn com.jcraft.jzlib.**
 -dontwarn org.newsclub.net.unix.**
 
-# Archive & Network libraries
--keep class org.apache.commons.compress.** { *; }
--keep class org.tukaani.xz.** { *; }
--keep class net.lingala.zip4j.** { *; }
--keep class com.github.junrar.** { *; }
--keep class org.apache.commons.net.** { *; }
+# Archive & Network libraries (let R8 shrink unused classes)
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
 -dontwarn net.lingala.zip4j.**

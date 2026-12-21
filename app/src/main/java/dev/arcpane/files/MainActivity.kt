@@ -77,7 +77,8 @@ class MainActivity : ComponentActivity() {
             }.onSuccess { content ->
                 if (!content.isNullOrBlank()) importedKeyPem = content
             }.onFailure {
-                explorerViewModel.toast("Failed to import key: ${it.message}")
+                val strings = dev.arcpane.files.ui.i18n.ArcStrings.resolve(explorerViewModel.uiState.value.preferences.language)
+                explorerViewModel.toast(strings.errFailedImportKey(it.message.orEmpty()))
             }
         }
     }
@@ -96,7 +97,8 @@ class MainActivity : ComponentActivity() {
                 themeMode = explorerState.preferences.themeMode,
                 dynamicColor = explorerState.preferences.dynamicColor,
                 uiFontScale = explorerState.preferences.uiFontScale,
-                uiIconSizeDp = explorerState.preferences.uiIconSizeDp
+                uiIconSizeDp = explorerState.preferences.uiIconSizeDp,
+                language = explorerState.preferences.language
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     when (val route = currentRoute) {

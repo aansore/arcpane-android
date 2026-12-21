@@ -13,10 +13,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class TerminalCursorStyle {
+    BLOCK,
+    UNDERLINE,
+    BAR
+}
+
 data class TerminalUiState(
     val tabs: List<TerminalTabState> = emptyList(),
     val activeTabId: String? = null,
-    val fontSizeSp: Float = 11.5f
+    val fontSizeSp: Float = 11.5f,
+    val cursorStyle: TerminalCursorStyle = TerminalCursorStyle.BLOCK
 ) {
     val activeTab: TerminalTabState?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -101,6 +108,10 @@ class TerminalViewModel(
         activeSession()?.sendCtrl(ch)
     }
 
+    fun sendAlt(ch: Char) {
+        activeSession()?.sendAlt(ch)
+    }
+
     fun sendSignal(signal: Int) {
         activeSession()?.sendSignal(signal)
     }
@@ -118,7 +129,15 @@ class TerminalViewModel(
     }
 
     fun adjustFontSize(delta: Float) {
-        _uiState.update { it.copy(fontSizeSp = (it.fontSizeSp + delta).coerceIn(8f, 20f)) }
+        _uiState.update { it.copy(fontSizeSp = (it.fontSizeSp + delta).coerceIn(8f, 22f)) }
+    }
+
+    fun setFontSizeSp(sizeSp: Float) {
+        _uiState.update { it.copy(fontSizeSp = sizeSp.coerceIn(8f, 22f)) }
+    }
+
+    fun setCursorStyle(style: TerminalCursorStyle) {
+        _uiState.update { it.copy(cursorStyle = style) }
     }
 
     fun activePlainOutput(): String = activeSession()?.plainOutput().orEmpty()

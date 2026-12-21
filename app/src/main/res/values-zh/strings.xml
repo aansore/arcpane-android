@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ArcPane</string>
+    <string name="transfer_channel_name">文件传输</string>
+    <string name="transfer_channel_desc">显示 ArcPane 正在进行的文件传输进度</string>
+</resources>

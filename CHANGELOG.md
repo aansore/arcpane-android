@@ -2,6 +2,22 @@
 
 All notable changes to ArcPane will be documented in this file.
 
+## [0.2.1] - 2026-12-21
+
+### Added
+- Bilingual **Chinese & English (中文 / English)** localization via `ArcStrings` / `LocalArcStrings` and `values-zh/strings.xml` (including notification channel strings), following the device locale by default with an instant in-app **Language / 语言** switcher (`System` / `中文` / `English`) persisted in DataStore.
+- Termux-inspired **Terminal UI & cursor overhaul**: pure black OLED canvas, blinking cursor (~1 Hz, solid while typing/outputting, hollow outline when inactive) with inverted glyph rendering in Block mode and selectable **Block / Underline / Bar** cursor styles, two-finger pinch-to-zoom font sizing, floating scrollback jump pill, one-tap clipboard Paste icon, and authentic **2×7 full-width extra-keys grid** (`ESC`, `/`, `-`, `HOME`, `↑`, `END`, `PGUP`, `TAB`, sticky `CTRL` with long-press `Ctrl+C`, sticky `ALT`, `←`, `↓`, `→`, `PGDN`).
+- `ALT` key modifier encoding (`TerminalKeyEncoder.encodeAltChar` / `TerminalSession.sendAlt`) and `cursorChar` snapshot field in `VtTerminalEmulator`.
+- Per-ABI split APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) with deterministic ABI version codes (`31`–`34`) in `app/build.gradle.kts`, plus updated CI (`arcpane-debug-apks`) and Release (`ArcPane-<tag>-<abi>-release.apk` + `SHA256SUMS.txt`) workflows.
+- Unit tests for `ArcStrings` (EN/ZH resolution & enum completeness), shrink-resize prompt/cursor preservation, `cursorChar`, and `ALT` key encoding.
+
+### Changed
+- **APK size optimization**: enabled `android.enableR8.fullMode=true` and `android.enableResourceOptimizations=true`, added `localeFilters` (`en`, `zh`, `zh-CN`), disabled APK `dependenciesInfo` / `vcsInfo`, excluded unused library resources (`org/bouncycastle/pqc/**`, `org/bouncycastle/x509/**`, `org/apache/commons/codec/language/bm/**`, Kotlin builtins/metadata), and narrowed `proguard-rules.pro` so R8 strips unused BouncyCastle PQC/JCA and archive/network classes safely.
+
+### Fixed
+- **Dual-pane immediate touch-to-activate**: touching or scrolling anywhere inside the inactive pane (`FilePane`) now immediately activates that pane on pointer-down via a non-consuming `PointerEventPass.Initial` listener without requiring an extra tap.
+- **Invisible cursor on newly opened terminal**: fixed `VtTerminalEmulator.resizeScreen` pushing row 0 (shell prompt + cursor) off-screen into scrollback when the soft keyboard shrinks the viewport by trimming trailing blank rows below `cursorRow` first, and guaranteed visible cursor drawing on the terminal canvas.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

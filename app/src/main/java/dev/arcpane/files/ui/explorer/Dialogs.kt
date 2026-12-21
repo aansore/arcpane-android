@@ -51,6 +51,7 @@ import dev.arcpane.files.data.ExternalMimeCategory
 import dev.arcpane.files.transfer.ConflictAction
 import dev.arcpane.files.transfer.ConflictDecision
 import dev.arcpane.files.transfer.ConflictRequest
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.archive.ZipCompressionPreset
 import dev.arcpane.files.vfs.remote.ConnectionTestResult
@@ -70,11 +71,12 @@ private val DialogShape = RoundedCornerShape(22.dp)
 fun TextInputDialog(
     title: String,
     initialValue: String = "",
-    label: String = "Name",
-    confirmLabel: String = "OK",
+    label: String? = null,
+    confirmLabel: String? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var value by remember { mutableStateOf(initialValue) }
     AlertDialog(
         shape = DialogShape,
@@ -84,18 +86,18 @@ fun TextInputDialog(
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
-                label = { Text(label) },
+                label = { Text(label ?: strings.nameLabel) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) {
-                Text(confirmLabel)
+                Text(confirmLabel ?: strings.ok)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -104,20 +106,21 @@ fun TextInputDialog(
 fun ConfirmDialog(
     title: String,
     message: String,
-    confirmLabel: String = "Confirm",
+    confirmLabel: String? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirmLabel) }
+            TextButton(onClick = onConfirm) { Text(confirmLabel ?: strings.ok) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -127,37 +130,38 @@ fun ConflictDialog(
     request: ConflictRequest,
     onDecision: (ConflictDecision) -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var applyAll by remember { mutableStateOf(false) }
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = { onDecision(ConflictDecision(ConflictAction.SKIP, applyAll)) },
-        title = { Text("File already exists") },
+        title = { Text(strings.conflictTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("'${request.fileName}' already exists at destination.")
+                Text(strings.conflictMessage(request.fileName))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = applyAll, onCheckedChange = { applyAll = it })
-                    Text("Apply to all remaining conflicts")
+                    Text(strings.conflictApplyAll)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TextButton(onClick = { onDecision(ConflictDecision(ConflictAction.OVERWRITE, applyAll)) }) {
-                        Text("Overwrite")
+                        Text(strings.conflictOverwrite)
                     }
                     TextButton(onClick = { onDecision(ConflictDecision(ConflictAction.SKIP, applyAll)) }) {
-                        Text("Skip")
+                        Text(strings.conflictSkip)
                     }
                     TextButton(onClick = { onDecision(ConflictDecision(ConflictAction.AUTO_RENAME, applyAll)) }) {
-                        Text("Rename")
+                        Text(strings.conflictRename)
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = { onDecision(ConflictDecision(ConflictAction.CANCEL, applyToAll = true)) }) {
-                Text("Cancel All")
+                Text(strings.conflictCancelAll)
             }
         }
     )
@@ -168,6 +172,7 @@ fun HostKeyVerificationDialog(
     request: HostKeyPromptRequest,
     onDecision: (accept: Boolean) -> Unit
 ) {
+    val strings = LocalArcStrings.current
     val mismatch = request.isMismatch
     AlertDialog(
         shape = DialogShape,
@@ -177,7 +182,7 @@ fun HostKeyVerificationDialog(
         } else null,
         title = {
             Text(
-                text = if (mismatch) "SSH Host Key Changed!" else "Trust SSH Host?",
+                text = if (mismatch) strings.hostKeyMismatchTitle else strings.hostKeyTrustTitle,
                 color = if (mismatch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
         },
@@ -185,9 +190,9 @@ fun HostKeyVerificationDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = if (mismatch) {
-                        "WARNING: The remote host key for ${request.host}:${request.port} has CHANGED. This could indicate a man-in-the-middle attack or server reinstall."
+                        strings.hostKeyMismatchMsg(request.host, request.port)
                     } else {
-                        "First connection to ${request.host}:${request.port}. Verify the fingerprint before trusting (TOFU):"
+                        strings.hostKeyTrustMsg(request.host, request.port)
                     },
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -197,14 +202,14 @@ fun HostKeyVerificationDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Key Type: ${request.keyType}", style = MaterialTheme.typography.labelSmall)
+                        Text(strings.hostKeyTypeLabel(request.keyType), style = MaterialTheme.typography.labelSmall)
                         Text("SHA256:\n${request.fingerprintSha256}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                         Text("MD5: ${request.fingerprintMd5}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                     }
                 }
                 request.existingTrusted?.let { old ->
                     Text(
-                        text = "Previously trusted:\n${old.fingerprintSha256}",
+                        text = "${strings.hostKeyPrevTrusted}\n${old.fingerprintSha256}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                         fontFamily = FontFamily.Monospace
@@ -215,13 +220,13 @@ fun HostKeyVerificationDialog(
         confirmButton = {
             TextButton(onClick = { onDecision(true) }) {
                 Text(
-                    text = if (mismatch) "Accept New Key" else "Trust & Save",
+                    text = if (mismatch) strings.hostKeyAcceptNew else strings.hostKeyTrustSave,
                     color = if (mismatch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
             }
         },
         dismissButton = {
-            TextButton(onClick = { onDecision(false) }) { Text("Reject") }
+            TextButton(onClick = { onDecision(false) }) { Text(strings.reject) }
         }
     )
 }
@@ -233,13 +238,14 @@ fun KnownHostsDialog(
     onClearAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text("Trusted SSH Hosts (${keys.size})") },
+        title = { Text(strings.knownHostsTitle(keys.size)) },
         text = {
             if (keys.isEmpty()) {
-                Text("No saved SSH host fingerprints yet.", style = MaterialTheme.typography.bodySmall)
+                Text(strings.knownHostsEmpty, style = MaterialTheme.typography.bodySmall)
             } else {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -260,7 +266,7 @@ fun KnownHostsDialog(
                                     Text(key.fingerprintSha256, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { onRemove(key.host, key.port) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove")
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = strings.remove)
                                 }
                             }
                         }
@@ -270,11 +276,11 @@ fun KnownHostsDialog(
         },
         confirmButton = {
             if (keys.isNotEmpty()) {
-                TextButton(onClick = onClearAll) { Text("Clear All", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = onClearAll) { Text(strings.clearAll, color = MaterialTheme.colorScheme.error) }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )
 }
@@ -285,44 +291,45 @@ fun PropertiesDialog(
     calculatedSize: Long?,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text("Properties") },
+        title = { Text(strings.propertiesTitle) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                PropRow("Name", node.name)
-                PropRow("Protocol", node.scheme.displayLabel)
-                PropRow("Path", node.path)
-                PropRow("Type", if (node.isDirectory) "Directory" else node.mimeType)
+                PropRow(strings.propName, node.name)
+                PropRow(strings.propProtocol, node.scheme.displayLabel)
+                PropRow(strings.propPath, node.path)
+                PropRow(strings.propType, if (node.isDirectory) strings.propDirectory else node.mimeType)
                 PropRow(
-                    "Size",
+                    strings.propSize,
                     when {
                         calculatedSize != null -> "${ExplorerLogic.formatSize(calculatedSize)} ($calculatedSize B)"
-                        node.isDirectory -> "Calculating..."
+                        node.isDirectory -> strings.propCalculating
                         else -> ExplorerLogic.formatSize(node.size)
                     }
                 )
                 if (node.lastModified > 0L) {
-                    PropRow("Modified", dateFormat.format(Date(node.lastModified)))
+                    PropRow(strings.propModified, dateFormat.format(Date(node.lastModified)))
                 }
                 node.permissionsDisplay?.let {
-                    PropRow("Permissions", "$it (${node.octalPermissions ?: ""})")
+                    PropRow(strings.propPermissions, "$it (${node.octalPermissions ?: ""})")
                 }
                 if (node.uid != null || node.gid != null) {
-                    PropRow("Owner", "UID ${node.uid ?: "?"} : GID ${node.gid ?: "?"}")
+                    PropRow(strings.propOwner, "UID ${node.uid ?: "?"} : GID ${node.gid ?: "?"}")
                 }
                 node.symlinkTarget?.let {
-                    PropRow("Symlink →", it)
+                    PropRow(strings.propSymlink, it)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )
 }
@@ -341,22 +348,23 @@ fun ChmodDialog(
     onApply: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var mode by remember { mutableIntStateOf(node.unixMode ?: if (node.isDirectory) 0x1ED else 0x1A4) }
 
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text("Permissions (chmod)") },
+        title = { Text(strings.chmodTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "${node.name}  •  Octal: %04o".format(mode and 0xFFF),
+                    text = strings.chmodOctalLabel(node.name, "%04o".format(mode and 0xFFF)),
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.primary
                 )
-                PermRow("Owner", mode, 0x100, 0x80, 0x40) { mode = it }
-                PermRow("Group", mode, 0x20, 0x10, 0x8) { mode = it }
-                PermRow("Others", mode, 0x4, 0x2, 0x1) { mode = it }
+                PermRow(strings.permOwner, mode, 0x100, 0x80, 0x40) { mode = it }
+                PermRow(strings.permGroup, mode, 0x20, 0x10, 0x8) { mode = it }
+                PermRow(strings.permOthers, mode, 0x4, 0x2, 0x1) { mode = it }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     BitCheck("SUID", (mode and 0x800) != 0) { mode = mode xor 0x800 }
                     BitCheck("SGID", (mode and 0x400) != 0) { mode = mode xor 0x400 }
@@ -365,10 +373,10 @@ fun ChmodDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onApply(mode and 0xFFF) }) { Text("Apply") }
+            TextButton(onClick = { onApply(mode and 0xFFF) }) { Text(strings.apply) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -399,29 +407,30 @@ fun OpenWithDialog(
     onOpenExternal: (ExternalMimeCategory) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text("Open '${node.name}'") },
+        title = { Text(strings.openWithTitle(node.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = onOpenTextEditor, modifier = Modifier.fillMaxWidth()) {
-                    Text("Built-in Text Editor", modifier = Modifier.fillMaxWidth())
+                    Text(strings.builtInTextEditor, modifier = Modifier.fillMaxWidth())
                 }
                 TextButton(onClick = onOpenHexEditor, modifier = Modifier.fillMaxWidth()) {
-                    Text("Built-in Hex Editor", modifier = Modifier.fillMaxWidth())
+                    Text(strings.builtInHexEditor, modifier = Modifier.fillMaxWidth())
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("External App", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(strings.externalApp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 ExternalMimeCategory.entries.forEach { cat ->
                     TextButton(onClick = { onOpenExternal(cat) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(cat.label, modifier = Modifier.fillMaxWidth())
+                        Text(strings.externalCategoryLabel(cat), modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )
 }
@@ -433,6 +442,7 @@ fun CompressZipDialog(
     onConfirm: (name: String, preset: ZipCompressionPreset, password: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var name by remember { mutableStateOf(defaultName) }
     var preset by remember { mutableStateOf(ZipCompressionPreset.NORMAL) }
     var password by remember { mutableStateOf("") }
@@ -440,23 +450,24 @@ fun CompressZipDialog(
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text("Compress to ZIP") },
+        title = { Text(strings.compressZipTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Archive name") },
+                    label = { Text(strings.archiveNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Compression level", style = MaterialTheme.typography.labelSmall)
+                Text(strings.compressionLevel, style = MaterialTheme.typography.labelSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     ZipCompressionPreset.entries.forEach { p ->
+                        val label = strings.zipPresetLabel(p)
                         AssistChip(
                             onClick = { preset = p },
                             label = {
-                                Text(if (p == preset) "● ${p.name}" else p.name, style = MaterialTheme.typography.labelSmall)
+                                Text(if (p == preset) "● $label" else label, style = MaterialTheme.typography.labelSmall)
                             }
                         )
                     }
@@ -464,7 +475,7 @@ fun CompressZipDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("AES-256 Password (optional)") },
+                    label = { Text(strings.zipPasswordOptional) },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -475,10 +486,10 @@ fun CompressZipDialog(
             TextButton(
                 onClick = { onConfirm(name.trim(), preset, password.ifBlank { null }) },
                 enabled = name.isNotBlank()
-            ) { Text("Create ZIP") }
+            ) { Text(strings.createZip) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -489,6 +500,7 @@ fun PasswordPromptDialog(
     onSubmit: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var password by remember { mutableStateOf("") }
     AlertDialog(
         shape = DialogShape,
@@ -498,17 +510,17 @@ fun PasswordPromptDialog(
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Archive Password") },
+                label = { Text(strings.archivePasswordLabel) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
-            TextButton(onClick = { onSubmit(password) }) { Text("Unlock") }
+            TextButton(onClick = { onSubmit(password) }) { Text(strings.unlock) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }
@@ -529,6 +541,7 @@ fun RemoteConnectionDialog(
     onSave: (RemoteConnection) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var protocol by remember { mutableStateOf(existing?.protocol ?: RemoteProtocol.SFTP) }
     var protocolMenuExpanded by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(existing?.name ?: "") }
@@ -570,7 +583,7 @@ fun RemoteConnectionDialog(
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "New Remote Connection" else "Edit Connection") },
+        title = { Text(if (existing == null) strings.remoteNewTitle else strings.remoteEditTitle) },
         text = {
             Column(
                 modifier = Modifier
@@ -586,7 +599,7 @@ fun RemoteConnectionDialog(
                         value = protocol.label,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Protocol") },
+                        label = { Text(strings.remoteProtocol) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = protocolMenuExpanded) },
                         modifier = Modifier
                             .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -609,13 +622,13 @@ fun RemoteConnectionDialog(
                     }
                 }
 
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.remoteDisplayName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text(strings.remoteHostIp) }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(
                         value = portText,
                         onValueChange = { portText = it.filter(Char::isDigit) },
-                        label = { Text("Port") },
+                        label = { Text(strings.remotePort) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.width(84.dp)
@@ -624,17 +637,17 @@ fun RemoteConnectionDialog(
 
                 if (protocol == RemoteProtocol.FTP || protocol == RemoteProtocol.FTPS || protocol == RemoteProtocol.SMB) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (protocol == RemoteProtocol.SMB) "Guest / Anonymous" else "Anonymous login")
+                        Text(if (protocol == RemoteProtocol.SMB) strings.remoteGuestAnonymous else strings.remoteAnonymousLogin)
                         Switch(checked = anonymous, onCheckedChange = { anonymous = it })
                     }
                 }
 
                 if (!anonymous || protocol == RemoteProtocol.SFTP) {
-                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text(strings.remoteUsername) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password") },
+                        label = { Text(strings.remotePassword) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -642,12 +655,12 @@ fun RemoteConnectionDialog(
                 }
 
                 if (protocol == RemoteProtocol.SMB) {
-                    OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("Domain (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text(strings.remoteDomainOptional) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = share,
                             onValueChange = { share = it },
-                            label = { Text("Share (blank = browse all)") },
+                            label = { Text(strings.remoteShareLabel) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -655,7 +668,7 @@ fun RemoteConnectionDialog(
                             onClick = { onDiscoverShares(buildConnection()) },
                             enabled = host.isNotBlank() && !isDiscoveringShares
                         ) {
-                            Text(if (isDiscoveringShares) "..." else "Discover")
+                            Text(if (isDiscoveringShares) "..." else strings.remoteDiscover)
                         }
                     }
                     if (discoveredShares.isNotEmpty()) {
@@ -674,7 +687,7 @@ fun RemoteConnectionDialog(
 
                 if (protocol == RemoteProtocol.FTP || protocol == RemoteProtocol.FTPS) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Passive mode (PASV)")
+                        Text(strings.remotePassiveMode)
                         Switch(checked = passiveMode, onCheckedChange = { passiveMode = it })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -685,13 +698,13 @@ fun RemoteConnectionDialog(
 
                 if (protocol == RemoteProtocol.SFTP) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Private Key (Ed25519/RSA)", style = MaterialTheme.typography.labelSmall)
-                        TextButton(onClick = onPickKeyFile) { Text("Import file") }
+                        Text(strings.remotePrivateKeyTitle, style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = onPickKeyFile) { Text(strings.remoteImportFile) }
                     }
                     OutlinedTextField(
                         value = privateKeyPem,
                         onValueChange = { privateKeyPem = it },
-                        label = { Text("PEM Private Key (optional)") },
+                        label = { Text(strings.remotePemKeyOptional) },
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -699,7 +712,7 @@ fun RemoteConnectionDialog(
                         OutlinedTextField(
                             value = passphrase,
                             onValueChange = { passphrase = it },
-                            label = { Text("Key Passphrase (optional)") },
+                            label = { Text(strings.remotePassphraseOptional) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -707,10 +720,10 @@ fun RemoteConnectionDialog(
                     }
                 }
 
-                OutlinedTextField(value = initialPath, onValueChange = { initialPath = it }, label = { Text("Initial Path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = initialPath, onValueChange = { initialPath = it }, label = { Text(strings.remoteInitialPath) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 if (isTesting) {
-                    Text("Testing connection...", style = MaterialTheme.typography.bodySmall)
+                    Text(strings.remoteTesting, style = MaterialTheme.typography.bodySmall)
                 } else if (testResult != null) {
                     Text(
                         text = testResult.message,
@@ -725,15 +738,15 @@ fun RemoteConnectionDialog(
                 TextButton(
                     onClick = { onTest(buildConnection()) },
                     enabled = host.isNotBlank() && !isTesting
-                ) { Text("Test") }
+                ) { Text(strings.test) }
                 TextButton(
                     onClick = { onSave(buildConnection()) },
                     enabled = host.isNotBlank()
-                ) { Text("Save") }
+                ) { Text(strings.save) }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }

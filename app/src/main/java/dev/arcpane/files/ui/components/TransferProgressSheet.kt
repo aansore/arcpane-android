@@ -31,6 +31,7 @@ import dev.arcpane.files.transfer.TransferNotificationHelper
 import dev.arcpane.files.transfer.TransferStatus
 import dev.arcpane.files.transfer.TransferTask
 import dev.arcpane.files.ui.explorer.ExplorerLogic
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +41,7 @@ fun TransferProgressSheet(
     onClearFinished: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -52,9 +54,9 @@ fun TransferProgressSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Transfers (${tasks.size})", style = MaterialTheme.typography.titleMedium)
+                Text(strings.transfersTitle(tasks.size), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = onClearFinished) {
-                    Text("Clear finished")
+                    Text(strings.clearFinished)
                 }
             }
             HorizontalDivider()
@@ -62,7 +64,7 @@ fun TransferProgressSheet(
 
             if (tasks.isEmpty()) {
                 Text(
-                    "No transfer tasks",
+                    strings.noTransferTasks,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp)
@@ -85,11 +87,11 @@ fun TransferProgressSheet(
                                 )
                                 if (task.isActive) {
                                     IconButton(onClick = { onCancelTask(task.id) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.Close, contentDescription = strings.cancel, modifier = Modifier.size(16.dp))
                                     }
                                 } else {
                                     Text(
-                                        text = task.status.name,
+                                        text = strings.transferStatusLabel(task.status),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when (task.status) {
                                             TransferStatus.COMPLETED -> MaterialTheme.colorScheme.primary
@@ -110,7 +112,7 @@ fun TransferProgressSheet(
                                         if (task.currentFile.isNotEmpty()) append("${task.currentFile} • ")
                                         append("${task.progressPercent}%")
                                         if (speed.isNotEmpty()) append(" • $speed")
-                                        append(" • ${task.remainingItems} left")
+                                        append(" • ${strings.transferLeftCount(task.remainingItems)}")
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = FontFamily.Monospace,

@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.arcpane.files.ui.components.TransferProgressSheet
+import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
@@ -98,6 +99,7 @@ fun ExplorerScreen(
     viewModel: ExplorerViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalArcStrings.current
     val uiScale = LocalArcPaneUiScale.current
     val iconScale = uiScale.iconScale
     val topBarHeight = (44f + (iconScale - 1f).coerceAtLeast(0f) * 8f).dp
@@ -152,6 +154,7 @@ fun ExplorerScreen(
                     },
                     onToggleRoot = { viewModel.toggleRootMode() },
                     onToggleHidden = { viewModel.toggleShowHidden() },
+                    onLanguageSelect = { viewModel.setLanguage(it) },
                     onThemeSelect = { viewModel.setThemeMode(it) },
                     onDynamicColorToggle = { viewModel.setDynamicColor(it) },
                     onUiFontScaleChange = { viewModel.setUiFontScale(it) },
@@ -200,7 +203,7 @@ fun ExplorerScreen(
                                 onClick = { scope.launch { drawerState.open() } },
                                 modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Menu, contentDescription = "Menu", modifier = Modifier.size((20f * iconScale).coerceIn(16f, 26f).dp))
+                                Icon(Icons.Filled.Menu, contentDescription = strings.menu, modifier = Modifier.size((20f * iconScale).coerceIn(16f, 26f).dp))
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +223,7 @@ fun ExplorerScreen(
                                     color = MaterialTheme.colorScheme.primaryContainer
                                 ) {
                                     Text(
-                                        text = if (isDualPane) "DUAL" else "SINGLE",
+                                        text = if (isDualPane) strings.modeDual else strings.modeSingle,
                                         fontSize = (8.5f * uiScale.fontScale).sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -243,7 +246,7 @@ fun ExplorerScreen(
                                             }
                                         }
                                     ) {
-                                        Icon(Icons.Filled.EditNote, contentDescription = "Open Editor Tabs", modifier = Modifier.size(topBarIconSize))
+                                        Icon(Icons.Filled.EditNote, contentDescription = strings.openEditorTabs, modifier = Modifier.size(topBarIconSize))
                                     }
                                 }
                             }
@@ -253,13 +256,13 @@ fun ExplorerScreen(
                                 },
                                 modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Terminal, contentDescription = "Terminal", modifier = Modifier.size(topBarIconSize))
+                                Icon(Icons.Filled.Terminal, contentDescription = strings.terminal, modifier = Modifier.size(topBarIconSize))
                             }
                             IconButton(
                                 onClick = { showSearch = !showSearch },
                                 modifier = Modifier.size(topBarBtnSize)
                             ) {
-                                Icon(Icons.Filled.Search, contentDescription = "Search", modifier = Modifier.size(topBarIconSize))
+                                Icon(Icons.Filled.Search, contentDescription = strings.search, modifier = Modifier.size(topBarIconSize))
                             }
                             IconButton(
                                 onClick = { viewModel.toggleDualPane() },
@@ -267,7 +270,7 @@ fun ExplorerScreen(
                             ) {
                                 Icon(
                                     imageVector = if (isDualPane) Icons.Filled.ViewStream else Icons.Filled.ViewColumn,
-                                    contentDescription = "Toggle Dual/Single Pane",
+                                    contentDescription = strings.toggleDualSinglePane,
                                     modifier = Modifier.size(topBarIconSize)
                                 )
                             }
@@ -287,7 +290,7 @@ fun ExplorerScreen(
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Filled.SyncAlt, contentDescription = "Transfers", modifier = Modifier.size(topBarIconSize))
+                                    Icon(Icons.Filled.SyncAlt, contentDescription = strings.transfers, modifier = Modifier.size(topBarIconSize))
                                 }
                             }
                         }
@@ -348,12 +351,12 @@ fun ExplorerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    "All-files access required to browse local storage",
+                                    strings.storagePermissionBanner,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = onRequestStoragePermission) {
-                                    Text("Grant", fontSize = (11f * uiScale.fontScale).sp)
+                                    Text(strings.grant, fontSize = (11f * uiScale.fontScale).sp)
                                 }
                             }
                         }
@@ -376,7 +379,7 @@ fun ExplorerScreen(
                                 OutlinedTextField(
                                     value = activePane.searchQuery,
                                     onValueChange = { viewModel.updateSearch(state.activePane, it) },
-                                    placeholder = { Text("Filter active pane...") },
+                                    placeholder = { Text(strings.filterPlaceholder) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.weight(1f)
@@ -388,7 +391,7 @@ fun ExplorerScreen(
                                     },
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Close search", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Close, contentDescription = strings.closeSearch, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -539,9 +542,9 @@ fun ExplorerScreen(
     // Dialogs & Sheets
     if (showCreateDialog) {
         TextInputDialog(
-            title = if (showCreateFileMode) "New File" else "New Folder",
-            label = if (showCreateFileMode) "Filename" else "Folder name",
-            confirmLabel = "Create",
+            title = if (showCreateFileMode) strings.newFile else strings.newFolder,
+            label = if (showCreateFileMode) strings.fileName else strings.folderName,
+            confirmLabel = strings.create,
             onConfirm = { name ->
                 if (showCreateFileMode) viewModel.createFile(state.activePane, name)
                 else viewModel.createFolder(state.activePane, name)
@@ -553,9 +556,9 @@ fun ExplorerScreen(
 
     renameTarget?.let { node ->
         TextInputDialog(
-            title = "Rename '${node.name}'",
+            title = strings.renameTitle(node.name),
             initialValue = node.name,
-            confirmLabel = "Rename",
+            confirmLabel = strings.rename,
             onConfirm = { newName ->
                 viewModel.renameNode(state.activePane, node, newName)
                 renameTarget = null
@@ -566,9 +569,9 @@ fun ExplorerScreen(
 
     if (showDeleteConfirm) {
         ConfirmDialog(
-            title = "Delete selected",
-            message = "Permanently delete ${activePane.selectedUris.size} item(s)?",
-            confirmLabel = "Delete",
+            title = strings.deleteSelectedTitle,
+            message = strings.deleteSelectedMessage(activePane.selectedUris.size),
+            confirmLabel = strings.delete,
             onConfirm = {
                 showDeleteConfirm = false
                 viewModel.deleteSelected(state.activePane)
@@ -598,7 +601,7 @@ fun ExplorerScreen(
 
     state.passwordPrompt?.let { prompt ->
         PasswordPromptDialog(
-            title = "Password for ${VfsUri.name(prompt.containerUri)}",
+            title = strings.archivePasswordTitle(VfsUri.name(prompt.containerUri)),
             onSubmit = { viewModel.submitArchivePassword(it) },
             onDismiss = { viewModel.dismissArchivePassword() }
         )
@@ -693,6 +696,7 @@ private fun MtQuickActionBar(
     onNewFile: () -> Unit,
     onSelectAll: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     var showNewMenu by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
@@ -709,27 +713,27 @@ private fun MtQuickActionBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            QuickActionButton(Icons.Filled.ContentCopy, "Copy→", fontScale, onCopyOther, enabled = isDualPane)
-            QuickActionButton(Icons.AutoMirrored.Filled.DriveFileMove, "Move→", fontScale, onMoveOther, enabled = isDualPane)
-            QuickActionButton(Icons.Filled.Sync, "Sync", fontScale, onSync, enabled = isDualPane)
-            QuickActionButton(Icons.Filled.SwapHoriz, "Swap", fontScale, onSwap, enabled = isDualPane)
+            QuickActionButton(Icons.Filled.ContentCopy, strings.actionCopyToOther, fontScale, onCopyOther, enabled = isDualPane)
+            QuickActionButton(Icons.AutoMirrored.Filled.DriveFileMove, strings.actionMoveToOther, fontScale, onMoveOther, enabled = isDualPane)
+            QuickActionButton(Icons.Filled.Sync, strings.actionSync, fontScale, onSync, enabled = isDualPane)
+            QuickActionButton(Icons.Filled.SwapHoriz, strings.actionSwap, fontScale, onSwap, enabled = isDualPane)
             Box {
-                QuickActionButton(Icons.Filled.Add, "New", fontScale, { showNewMenu = true })
+                QuickActionButton(Icons.Filled.Add, strings.actionNew, fontScale, { showNewMenu = true })
                 DropdownMenu(
                     expanded = showNewMenu,
                     onDismissRequest = { showNewMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("New Folder") },
+                        text = { Text(strings.newFolder) },
                         onClick = { showNewMenu = false; onNewFolder() }
                     )
                     DropdownMenuItem(
-                        text = { Text("New File") },
+                        text = { Text(strings.newFile) },
                         onClick = { showNewMenu = false; onNewFile() }
                     )
                 }
             }
-            QuickActionButton(Icons.Filled.SelectAll, "Select", fontScale, onSelectAll)
+            QuickActionButton(Icons.Filled.SelectAll, strings.actionSelect, fontScale, onSelectAll)
         }
     }
 }
@@ -746,6 +750,7 @@ private fun SelectionActionBar(
     onDelete: () -> Unit,
     onClear: () -> Unit
 ) {
+    val strings = LocalArcStrings.current
     Surface(
         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -759,7 +764,7 @@ private fun SelectionActionBar(
                 .padding(top = 2.dp, bottom = 3.dp, start = 3.dp, end = 3.dp)
         ) {
             Text(
-                text = "$selectedCount selected",
+                text = strings.selectedCountLabel(selectedCount),
                 fontSize = (9f * fontScale).sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -772,13 +777,13 @@ private fun SelectionActionBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickActionButton(Icons.Filled.SelectAll, "All", fontScale, onSelectAll)
-                QuickActionButton(Icons.Filled.FlipToFront, "Invert", fontScale, onInvert)
-                QuickActionButton(Icons.Filled.ContentCopy, "Copy→", fontScale, onCopyOther)
-                QuickActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Move→", fontScale, onMoveOther)
-                QuickActionButton(Icons.Filled.FolderZip, "Zip", fontScale, onCompress)
-                QuickActionButton(Icons.Filled.Delete, "Del", fontScale, onDelete)
-                QuickActionButton(Icons.Filled.Deselect, "Done", fontScale, onClear)
+                QuickActionButton(Icons.Filled.SelectAll, strings.actionAll, fontScale, onSelectAll)
+                QuickActionButton(Icons.Filled.FlipToFront, strings.actionInvert, fontScale, onInvert)
+                QuickActionButton(Icons.Filled.ContentCopy, strings.actionCopyToOther, fontScale, onCopyOther)
+                QuickActionButton(Icons.AutoMirrored.Filled.CompareArrows, strings.actionMoveToOther, fontScale, onMoveOther)
+                QuickActionButton(Icons.Filled.FolderZip, strings.actionZip, fontScale, onCompress)
+                QuickActionButton(Icons.Filled.Delete, strings.actionDel, fontScale, onDelete)
+                QuickActionButton(Icons.Filled.Deselect, strings.done, fontScale, onClear)
             }
         }
     }

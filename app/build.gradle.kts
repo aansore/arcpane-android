@@ -1,3 +1,4 @@
+import com.android.build.api.variant.FilterConfiguration
 import java.io.File
 
 plugins {
@@ -32,19 +33,33 @@ android {
         applicationId = "dev.arcpane.files"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-        }
 
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
             }
+        }
+    }
+
+    androidResources {
+        localeFilters += setOf("en", "zh", "zh-CN")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = false
         }
     }
 
@@ -87,6 +102,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo.include = false
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -131,9 +147,19 @@ android {
                 "META-INF/LGPL2.1",
                 "META-INF/BCKEY.DSA",
                 "META-INF/BCKEY.SF",
+                "META-INF/*.version",
+                "META-INF/com/android/**",
+                "META-INF/CHANGES",
+                "META-INF/README.md",
                 "META-INF/versions/*/OSGI-INF/MANIFEST.MF",
                 "META-INF/versions/*/module-info.class",
-                "module-info.class"
+                "module-info.class",
+                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/x509/**",
+                "org/apache/commons/codec/language/bm/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "kotlin/**/*.kotlin_builtins"
             )
         }
     }
@@ -152,6 +178,27 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+val abiVersionCodes = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2,
+    "x86" to 3,
+    "x86_64" to 4
+)
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.find {
+                it.filterType == FilterConfiguration.FilterType.ABI
+            }?.identifier
+            val abiOffset = abiVersionCodes[abi]
+            if (abiOffset != null) {
+                output.versionCode.set(3 * 10 + abiOffset)
+            }
+        }
     }
 }
 

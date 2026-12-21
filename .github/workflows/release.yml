@@ -51,9 +51,18 @@ jobs:
         run: |
           mkdir -p dist
           VERSION_TAG="${GITHUB_REF_NAME}"
-          cp app/build/outputs/apk/release/app-release.apk "dist/ArcPane-${VERSION_TAG}-universal-release.apk"
-          (cd dist && sha256sum "ArcPane-${VERSION_TAG}-universal-release.apk" > SHA256SUMS.txt)
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            SRC="app/build/outputs/apk/release/app-${ABI}-release.apk"
+            if [ ! -f "$SRC" ]; then
+              echo "Missing expected split APK: $SRC" >&2
+              ls -la app/build/outputs/apk/release/ >&2
+              exit 1
+            fi
+            cp "$SRC" "dist/ArcPane-${VERSION_TAG}-${ABI}-release.apk"
+          done
+          (cd dist && sha256sum ArcPane-"${VERSION_TAG}"-*-release.apk > SHA256SUMS.txt)
           ls -lh dist
+          cat dist/SHA256SUMS.txt
 
       - name: Remove temporary keystore
         if: always()

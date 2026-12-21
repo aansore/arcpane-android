@@ -11,12 +11,12 @@ A modern, high-performance **native Android dual-pane file manager** built with 
 
 ## 核心特性 / Features
 
-- **紧凑双栏 / 单栏 & 自定义字体/图标缩放 / Compact Dual-Pane & Custom Sizing**  
-  MT 风格高密度并排双栏与单栏一键切换，精简 46dp 顶栏（移除顶栏红色 Root 徽章，通知徽章统一采用主题主色）；内置 **字体大小（75%–125%）** 与 **图标大小（16dp–42dp）** 实时滑块、`[-]`/`[+]` 微调按钮、预览区及一键重置，状态经 DataStore 持久化并全局缩放文件/抽屉/工具栏图标；Obsidian Slate 深色 / 纯黑 OLED / Arctic Pearl 浅色三套调色板与动态取色；通知条悬浮于侧边抽屉之上，永不被遮挡。
+- **中英双语 & 紧凑双栏触控切换 / Bilingual (EN/ZH) & Dual-Pane Sizing**  
+  默认跟随系统语言并支持在侧边抽屉即时切换 **跟随系统 / 中文 / English**（DataStore 持久化，无重启闪屏）；MT 风格高密度并排双栏与单栏一键切换，**触摸任意栏位即刻激活**（无需二次点按）；精简 44dp 顶栏，内置 **字体大小（75%–125%）** 与 **图标大小（16dp–42dp）** 滑块、`[-]`/`[+]` 微调按钮、实时预览及重置；Obsidian Slate 深色 / 纯黑 OLED / Arctic Pearl 浅色三套调色板与动态取色；通知条悬浮于侧边抽屉之上。
 - **本地与 Root 文件管理（支持 `Android/data`） / Local & Root Management**  
   适配 Android 11+ `MANAGE_EXTERNAL_STORAGE`；集成 `libsu`（兼容 Magisk / KernelSU / APatch），自动将 `/storage/emulated/<uid>/Android/(data|obb)` 与 `/sdcard/Android/(data|obb)` 解析至 `/data/media/<uid>/...`，采用兼容 toybox 的多级 `ls -lan` + `FileSystemManager` 列表与读写回退策略，支持真实 Unix 权限与软链接、`chmod` 八进制面板及只读分区提示。
-- **原生 PTY 交互式终端 / Native C JNI PTY Terminal**  
-  基于纯 C JNI (`libarcpane_pty.so`，支持 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 与 Android 15 16KB 页对齐) 的真实伪终端（`/dev/ptmx` + `grantpt` + `unlockpt` + `setsid` + `TIOCSCTTY` + `TIOCSWINSZ`）；配合纯 Kotlin VT100/xterm 仿真器（主/备用屏 `?1049h/l`、2,000 行回滚、增量 UTF-8/CJK 宽字符解码、16/256/真彩色 SGR、Canvas 渲染与垂直滑动回看），兼容 `vim`/`top`/`less`/`htop` 等全屏 TUI 程序、普通 `sh` 与通用 Root `su`（自动兼容 Magisk/KernelSU/APatch），提供多标签、`ESC/TAB/CTRL/Ctrl+C/Ctrl+D/方向键/HOME/END/PASTE` 扩展按键栏及硬件键盘快捷键。
+- **Termux 风格原生 PTY 交互式终端 / Termux-Inspired Native PTY Terminal**  
+  基于纯 C JNI (`libarcpane_pty.so`，支持 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 与 Android 15 16KB 页对齐) 的真实伪终端；纯黑 OLED 画布、**块状/下划线/竖线可选闪烁光标**（输入时常亮、块状模式下反色渲染字符、非活跃态空心框指示）、双指捏合缩放字号、垂直滑动回看与悬浮回到底部胶囊、一键粘贴图标，以及 **Termux 经典 2×7 扩展按键栏**（`ESC / - HOME ↑ END PGUP` + `TAB CTRL ALT ← ↓ → PGDN`，长按 `CTRL` 直发 `Ctrl+C`）。
 - **压缩包虚拟浏览与操作 / Archive Virtual Browsing**  
   支持直接浏览 `ZIP`、`7Z`、`TAR`、`TAR.GZ`、`TAR.BZ2`、`TAR.XZ`、`RAR` 内部文件树；支持单/多文件与整包解压（含密码弹窗）、选中项打包为 ZIP（支持压缩等级与 AES-256 加密）。
 - **增强型多标签文本 / 代码编辑器 / Multi-Tab Chunked Text Editor**  
@@ -76,8 +76,8 @@ flowchart TD
 
 本项目使用 **GitHub Actions (Node 24 原生 Actions)** 作为唯一编译器（含预装 NDK + CMake 编译 `libarcpane_pty.so`）与打包签名环境（无本地 Android SDK 依赖，无二进制 `gradle-wrapper.jar`）：
 
-- **CI (`.github/workflows/ci.yml`)**：推送至 `main` 时自动使用 Temurin JDK 17、Gradle `8.11.1` 与 runner NDK/CMake 执行 `testDebugUnitTest lintDebug assembleDebug` 并上传 Debug APK、单测与 Lint 报告。
-- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.0`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，编译 4 ABI 16KB 页对齐 `libarcpane_pty.so`，执行 R8 混淆与资源压缩并自动发布 `ArcPane-<tag>-universal-release.apk` 与 `SHA256SUMS.txt`。
+- **CI (`.github/workflows/ci.yml`)**：推送至 `main` 时自动使用 Temurin JDK 17、Gradle `8.11.1` 与 runner NDK/CMake 执行 `testDebugUnitTest lintDebug assembleDebug` 并上传分架构 Debug APK (`arcpane-debug-apks`)、单测与 Lint 报告。
+- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.1`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，开启 R8 full mode 与资源优化，按架构编译并签名发布 4 个独立 APK（`ArcPane-<tag>-arm64-v8a-release.apk`、`armeabi-v7a`、`x86`、`x86_64`）与 `SHA256SUMS.txt`（主流手机请选择 `arm64-v8a`）。
 
 已升级至 Node 24 原生 Actions：`actions/checkout@v6`、`actions/setup-java@v5`、`gradle/actions/setup-gradle@v6`、`actions/upload-artifact@v7`、`softprops/action-gh-release@v3`。
 

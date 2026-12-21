@@ -14,6 +14,12 @@ import kotlinx.serialization.json.Json
 
 private val Context.dataStore by preferencesDataStore(name = "arcpane_prefs")
 
+enum class AppLanguage {
+    SYSTEM,
+    ZH,
+    EN
+}
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
@@ -36,6 +42,7 @@ data class BookmarkEntry(
 
 data class AppPreferences(
     val isDualPane: Boolean = true,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val dynamicColor: Boolean = true,
     val showHiddenFiles: Boolean = false,
@@ -68,6 +75,7 @@ class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val DUAL_PANE = booleanPreferencesKey("dual_pane")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val SHOW_HIDDEN = booleanPreferencesKey("show_hidden")
@@ -94,6 +102,7 @@ class PreferencesRepository(private val context: Context) {
         }
         AppPreferences(
             isDualPane = prefs[Keys.DUAL_PANE] ?: true,
+            language = prefs[Keys.APP_LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: AppLanguage.SYSTEM,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
@@ -116,6 +125,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDualPane(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DUAL_PANE] = enabled }
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
