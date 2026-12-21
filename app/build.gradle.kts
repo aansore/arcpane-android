@@ -37,16 +37,13 @@ android {
         versionName = "0.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resourceConfigurations += listOf("en", "zh", "zh-rCN")
 
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
             }
         }
-    }
-
-    androidResources {
-        localeFilters += setOf("en", "zh", "zh-CN")
     }
 
     dependenciesInfo {
