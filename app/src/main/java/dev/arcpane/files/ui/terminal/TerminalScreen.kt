@@ -839,8 +839,8 @@ private fun ExtraKeyCell(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     activeColor: Color = Color(0xFF0284C7),
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
 ) {
     Surface(
         color = if (active) activeColor else bgColor,
