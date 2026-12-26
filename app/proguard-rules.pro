@@ -79,3 +79,5 @@
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn androidx.media3.**
+-dontwarn com.caverock.androidsvg.**

@@ -71,9 +71,10 @@ private val DarkColors = darkColorScheme(
     background = DarkBackground,
     surface = DarkSurface,
     surfaceContainerLowest = DarkBackground,
-    surfaceContainerLow = Color(0xFF0C1425),
+    surfaceContainerLow = Color(0xFF121926),
     surfaceContainer = DarkSurfaceElevated,
     surfaceContainerHigh = DarkSurfaceVariant,
+    surfaceContainerHighest = Color(0xFF202B3F),
     surfaceVariant = DarkSurfaceVariant,
     onBackground = DarkOnSurface,
     onSurface = DarkOnSurface,
@@ -120,7 +121,7 @@ private fun buildScaledTypography(fontScale: Float): Typography {
 @Composable
 fun ArcPaneTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     uiFontScale: Float = AppPreferences.DEFAULT_UI_FONT_SCALE,
     uiIconSizeDp: Float = AppPreferences.DEFAULT_UI_ICON_SIZE_DP,
     language: AppLanguage = AppLanguage.SYSTEM,

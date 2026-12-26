@@ -53,14 +53,35 @@ class ExternalOpenBridge(
         }
     }
 
-    private suspend fun stageToCache(node: FileNode): File {
+    /**
+     * Resolves a VFS media node to a readable local file, returning zero-copy File for LOCAL
+     * nodes and reusing the staged cache entry when its byte size already matches.
+     */
+    suspend fun resolveLocalMediaFile(node: FileNode): File = withContext(Dispatchers.IO) {
+        if (node.scheme == FileScheme.LOCAL) {
+            return@withContext File(node.path)
+        }
+        cleanupCache()
+        val dest = cacheFileFor(node)
+        if (node.size > 0L && dest.exists() && dest.length() == node.size) {
+            dest.setLastModified(System.currentTimeMillis())
+            return@withContext dest
+        }
+        stageToCache(node)
+    }
+
+    private fun cacheFileFor(node: FileNode): File {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(node.uri.toByteArray())
             .take(6)
             .joinToString("") { "%02x".format(it) }
         val safeName = node.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val dest = File(cacheDir, "${hash}_$safeName")
-        val tmp = File(cacheDir, "${hash}_$safeName.tmp")
+        return File(cacheDir, "${hash}_$safeName")
+    }
+
+    private suspend fun stageToCache(node: FileNode): File {
+        val dest = cacheFileFor(node)
+        val tmp = File(cacheDir, "${dest.name}.tmp")
         val provider = vfsRegistry.providerForUri(node.uri)
         provider.openInputStream(node.uri).use { input ->
             tmp.outputStream().use { output ->

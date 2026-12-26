@@ -38,7 +38,8 @@ class LocalFileSystemProvider : FileSystemProvider {
         if (!dir.isDirectory) throw IOException("Not a directory: ${dir.absolutePath}")
         val children = dir.listFiles()
             ?: throw IOException("Permission denied or unreadable directory: ${dir.absolutePath}")
-        children.map { toFileNode(it) }
+        val includeChildCount = children.size <= 120
+        children.map { toFileNode(it, includeChildCount) }
     }
 
     override suspend fun stat(uri: String): FileNode = withContext(Dispatchers.IO) {
@@ -146,7 +147,7 @@ class LocalFileSystemProvider : FileSystemProvider {
         return File(parsed.path)
     }
 
-    private fun toFileNode(file: File): FileNode {
+    private fun toFileNode(file: File, includeChildCount: Boolean = false): FileNode {
         val nioPath = file.toPath()
         val symlinkTarget = runCatching {
             if (Files.isSymbolicLink(nioPath)) Files.readSymbolicLink(nioPath).toString() else null
@@ -172,6 +173,12 @@ class LocalFileSystemProvider : FileSystemProvider {
             permDisplay = prefix + PosixFilePermissions.toString(perms)
         }
 
+        val childCount = if (isDir && includeChildCount) {
+            runCatching { file.list()?.size }.getOrNull()
+        } else {
+            null
+        }
+
         val name = file.name.ifEmpty { "/" }
         val normalizedPath = VfsUri.normalizePath(file.absolutePath)
         return FileNode(
@@ -189,7 +196,8 @@ class LocalFileSystemProvider : FileSystemProvider {
             mimeType = MimeTypeResolver.resolve(name, isDir),
             scheme = FileScheme.LOCAL,
             connectionId = null,
-            isReadOnly = !file.canWrite()
+            isReadOnly = !file.canWrite(),
+            childCount = childCount
         )
     }
 

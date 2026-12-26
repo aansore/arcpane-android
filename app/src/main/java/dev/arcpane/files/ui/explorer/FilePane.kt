@@ -1,6 +1,8 @@
 package dev.arcpane.files.ui.explorer
 
+import android.os.StatFs
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,7 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -69,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.arcpane.files.data.SortField
 import dev.arcpane.files.ui.i18n.LocalArcStrings
+import dev.arcpane.files.ui.theme.ArcStorageGradientDark
+import dev.arcpane.files.ui.theme.ArcStorageGradientLight
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
@@ -78,6 +84,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun FilePane(
@@ -100,15 +107,16 @@ fun FilePane(
     val uiScale = LocalArcPaneUiScale.current
     val fontScale = uiScale.fontScale
     val iconScale = uiScale.iconScale
-    val headerBtnSize = (22f * iconScale).coerceIn(20f, 30f).dp
-    val headerIconSize = (13f * iconScale).coerceIn(11f, 20f).dp
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBtnSize = ((if (showCompactDensity) 22f else 32f) * iconScale).coerceIn(20f, 38f).dp
+    val headerIconSize = ((if (showCompactDensity) 13f else 18f) * iconScale).coerceIn(11f, 24f).dp
     val currentIsActive by rememberUpdatedState(isActive)
     val currentOnActivate by rememberUpdatedState(onActivate)
     val borderColor by animateColorAsState(
         targetValue = if (isActive) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f)
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         },
         label = "paneBorder"
     )
@@ -121,49 +129,82 @@ fun FilePane(
     val canGoUp = remember(pane.currentUri) { VfsUri.parent(pane.currentUri) != null }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(11.dp),
-        tonalElevation = if (isActive) 2.dp else 0.dp,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = modifier
-            .fillMaxHeight()
-            .border(
-                width = if (isActive) 1.2.dp else 0.7.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(11.dp)
-            )
-            .clip(RoundedCornerShape(11.dp))
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (!currentIsActive && event.changes.any { it.pressed }) {
-                            currentOnActivate()
-                        }
+    val showInlineStorage = !showCompactDensity && parsed.scheme == FileScheme.LOCAL
+    val storageStats = remember(parsed.path, showInlineStorage) {
+        if (!showInlineStorage) null
+        else {
+            val target = parsed.path.takeIf { File(it).exists() } ?: ExplorerUiState.defaultStoragePath()
+            runCatching {
+                val sf = StatFs(target)
+                val total = sf.totalBytes
+                val avail = sf.availableBytes
+                val used = (total - avail).coerceAtLeast(0L)
+                val fraction = if (total > 0L) (used.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                Triple(used, total, fraction)
+            }.getOrNull()
+        }
+    }
+
+    val paneShape = if (showCompactDensity) RoundedCornerShape(12.dp) else RoundedCornerShape(0.dp)
+    val baseModifier = modifier
+        .fillMaxHeight()
+        .let { m ->
+            if (showCompactDensity) {
+                m
+                    .border(
+                        width = if (isActive) 1.2.dp else 0.8.dp,
+                        color = borderColor,
+                        shape = paneShape
+                    )
+                    .clip(paneShape)
+            } else {
+                m
+            }
+        }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (!currentIsActive && event.changes.any { it.pressed }) {
+                        currentOnActivate()
                     }
                 }
             }
+        }
+
+    Surface(
+        shape = paneShape,
+        color = if (showCompactDensity) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background,
+        modifier = baseModifier
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Active top highlight strip
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(accentBarColor)
-            )
+            // Active top highlight strip only in dual-pane mode
+            if (showCompactDensity) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(accentBarColor)
+                )
+            }
 
-            // Compact Pane Header: Protocol Pill + Up + Scrollable Breadcrumbs + Sort + Refresh
+            // Path & Breadcrumb Header Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                        else MaterialTheme.colorScheme.surfaceContainerLow
+                        when {
+                            showCompactDensity && isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            showCompactDensity -> MaterialTheme.colorScheme.surfaceContainerLow
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                        }
                     )
-                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                    .padding(
+                        horizontal = if (showCompactDensity) 5.dp else 12.dp,
+                        vertical = if (showCompactDensity) 3.dp else 7.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (showCompactDensity) 2.dp else 6.dp)
             ) {
                 val badgeColor = when (parsed.scheme) {
                     FileScheme.ROOT -> Color(0xFFEF4444)
@@ -174,22 +215,31 @@ fun FilePane(
                     FileScheme.LOCAL -> MaterialTheme.colorScheme.primary
                 }
                 Surface(
-                    color = badgeColor.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(5.dp)
+                    color = badgeColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(0.9.dp, badgeColor.copy(alpha = 0.55f))
                 ) {
                     Text(
                         text = parsed.scheme.displayLabel.uppercase(),
-                        fontSize = (7.8f * fontScale).sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = ((if (showCompactDensity) 7.5f else 9.5f) * fontScale).sp,
+                        fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
                         color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp)
+                        modifier = Modifier.padding(
+                            horizontal = if (showCompactDensity) 5.dp else 9.dp,
+                            vertical = if (showCompactDensity) 1.5.dp else 3.dp
+                        )
                     )
                 }
 
                 if (canGoUp) {
                     IconButton(onClick = { onActivate(); onUpClick() }, modifier = Modifier.size(headerBtnSize)) {
-                        Icon(Icons.Filled.ArrowUpward, contentDescription = strings.up, modifier = Modifier.size(headerIconSize))
+                        Icon(
+                            Icons.Filled.ArrowUpward,
+                            contentDescription = strings.up,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(headerIconSize)
+                        )
                     }
                 }
 
@@ -203,29 +253,30 @@ fun FilePane(
                 ) {
                     crumbs.forEachIndexed { idx, seg ->
                         val isLast = idx == crumbs.lastIndex
-                        Surface(
-                            color = if (isLast) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-                            shape = RoundedCornerShape(5.dp),
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { onActivate(); onBreadcrumbClick(seg.uri) }
+                                .padding(
+                                    horizontal = if (showCompactDensity) 3.dp else 4.dp,
+                                    vertical = 2.dp
+                                )
                         ) {
                             Text(
                                 text = seg.label,
-                                fontSize = ((if (showCompactDensity) 10f else 11f) * fontScale).sp,
+                                fontSize = ((if (showCompactDensity) 10f else 12.5f) * fontScale).sp,
                                 fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (isLast) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                maxLines = 1
                             )
                         }
                         if (!isLast) {
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
                                 contentDescription = null,
-                                modifier = Modifier.size(10.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                modifier = Modifier.size(if (showCompactDensity) 11.dp else 14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                             )
                         }
                     }
@@ -233,7 +284,12 @@ fun FilePane(
 
                 Box {
                     IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(headerBtnSize)) {
-                        Icon(Icons.Filled.Sort, contentDescription = strings.sort, modifier = Modifier.size(headerIconSize))
+                        Icon(
+                            Icons.Filled.Sort,
+                            contentDescription = strings.sort,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(headerIconSize)
+                        )
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         SortField.entries.forEach { field ->
@@ -255,25 +311,74 @@ fun FilePane(
                 }
 
                 IconButton(onClick = onRefresh, modifier = Modifier.size(headerBtnSize)) {
-                    Icon(Icons.Filled.Refresh, contentDescription = strings.refresh, modifier = Modifier.size(headerIconSize))
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = strings.refresh,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(headerIconSize)
+                    )
                 }
             }
 
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+
+            // Inline Storage Progress Bar (single-pane local view matching Midnight Steel mockup)
+            if (storageStats != null) {
+                val (used, total, fraction) = storageStats
+                val pctInt = (fraction * 100f).roundToInt()
+                val gradientColors = if (isDark) ArcStorageGradientDark else ArcStorageGradientLight
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = strings.storageBarLabel(
+                            ExplorerLogic.formatSize(used),
+                            ExplorerLogic.formatSize(total),
+                            pctInt
+                        ),
+                        fontSize = (10.5f * fontScale).sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        if (fraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction.coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Brush.horizontalGradient(gradientColors))
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            }
 
             // File list
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     pane.isLoading && visibleEntries.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                     }
                     pane.error != null -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(12.dp),
+                                .padding(14.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -294,7 +399,8 @@ fun FilePane(
                         }
                     }
                     else -> {
-                        val dateFormat = remember { SimpleDateFormat("yy-MM-dd HH:mm", Locale.US) }
+                        val datePattern = if (showCompactDensity) "yy-MM-dd HH:mm" else "yyyy-MM-dd HH:mm"
+                        val dateFormat = remember(datePattern) { SimpleDateFormat(datePattern, Locale.US) }
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(
                                 items = visibleEntries,
@@ -314,8 +420,10 @@ fun FilePane(
                                     onAction = { action -> onContextMenuAction(node, action) }
                                 )
                                 HorizontalDivider(
-                                    thickness = 0.35.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                        alpha = if (showCompactDensity) 0.28f else 0.50f
+                                    )
                                 )
                             }
                         }
@@ -323,29 +431,36 @@ fun FilePane(
                 }
             }
 
-            // Compact pane footer
+            // Pane Footer Bar
             val dirCount = visibleEntries.count { it.isDirectory }
             val fileCount = visibleEntries.size - dirCount
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(
+                        horizontal = if (showCompactDensity) 7.dp else 14.dp,
+                        vertical = if (showCompactDensity) 2.5.dp else 5.dp
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (pane.isSelectionMode) strings.selectedCountLabel(pane.selectedUris.size) else strings.dirFileCount(dirCount, fileCount),
-                    fontSize = (8.5f * fontScale).sp,
+                    text = if (pane.isSelectionMode) {
+                        strings.selectedCountLabel(pane.selectedUris.size)
+                    } else {
+                        strings.dirFileCount(dirCount, fileCount)
+                    },
+                    fontSize = ((if (showCompactDensity) 8.5f else 10.5f) * fontScale).sp,
                     fontWeight = if (pane.isSelectionMode) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (pane.isSelectionMode) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "${strings.sortLabel(pane.sortField)} ${if (pane.sortAscending) "↑" else "↓"}",
-                    fontSize = (8.5f * fontScale).sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    fontSize = ((if (showCompactDensity) 8.5f else 10.5f) * fontScale).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 )
             }
         }
@@ -388,20 +503,23 @@ private fun FileRow(
                     }
                 )
                 .padding(
-                    start = if (compact) 5.dp else 8.dp,
-                    end = 2.dp,
-                    top = if (compact) 3.5.dp else 5.dp,
-                    bottom = if (compact) 3.5.dp else 5.dp
+                    start = if (compact) 5.dp else 14.dp,
+                    end = if (compact) 2.dp else 6.dp,
+                    top = if (compact) 4.dp else 10.dp,
+                    bottom = if (compact) 4.dp else 10.dp
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FileThumbnailOrIcon(node = node, isSelected = isSelected, compact = compact, iconSizeDp = iconSizeDp)
-            Spacer(modifier = Modifier.width(if (compact) 6.dp else 9.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Spacer(modifier = Modifier.width(if (compact) 6.dp else 12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp)
+            ) {
                 Text(
                     text = if (node.symlinkTarget != null) "${node.name} → ${node.symlinkTarget}" else node.name,
-                    fontSize = ((if (compact) 11f else 12.5f) * fontScale).sp,
-                    fontWeight = if (node.isDirectory) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = ((if (compact) 11f else 14f) * fontScale).sp,
+                    fontWeight = if (node.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (node.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
                     else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -411,31 +529,59 @@ private fun FileRow(
                     horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!node.isDirectory) {
-                        Text(
-                            text = ExplorerLogic.formatSize(node.size),
-                            fontSize = ((if (compact) 8.5f else 9.8f) * fontScale).sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (!compact && node.lastModified > 0L) {
-                        Text(
-                            text = dateFormat.format(Date(node.lastModified)),
-                            fontSize = (9.8f * fontScale).sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (node.permissionsDisplay != null && (node.scheme == FileScheme.ROOT || !compact)) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(3.dp)
-                        ) {
+                    if (compact) {
+                        if (!node.isDirectory) {
                             Text(
+                                text = ExplorerLogic.formatSize(node.size),
+                                fontSize = (8.5f * fontScale).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (node.permissionsDisplay != null && node.scheme == FileScheme.ROOT) {
+                            PermissionPill(
                                 text = node.permissionsDisplay,
-                                fontSize = ((if (compact) 7.5f else 8.8f) * fontScale).sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                                modifier = Modifier.padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+                                compact = true,
+                                highlight = true,
+                                fontScale = fontScale
+                            )
+                        }
+                    } else {
+                        var hasMetaBefore = false
+                        if (node.lastModified > 0L) {
+                            Text(
+                                text = dateFormat.format(Date(node.lastModified)),
+                                fontSize = (10.5f * fontScale).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            hasMetaBefore = true
+                        }
+                        if (node.isDirectory && node.childCount != null) {
+                            if (hasMetaBefore) MetaDot(fontScale)
+                            Text(
+                                text = strings.itemCount(node.childCount),
+                                fontSize = (10.5f * fontScale).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            hasMetaBefore = true
+                        } else if (!node.isDirectory) {
+                            if (hasMetaBefore) MetaDot(fontScale)
+                            Text(
+                                text = ExplorerLogic.formatSize(node.size),
+                                fontSize = (10.5f * fontScale).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            hasMetaBefore = true
+                        }
+                        if (node.permissionsDisplay != null) {
+                            if (hasMetaBefore) MetaDot(fontScale)
+                            PermissionPill(
+                                text = node.permissionsDisplay,
+                                compact = false,
+                                highlight = node.scheme == FileScheme.ROOT,
+                                fontScale = fontScale
                             )
                         }
                     }
@@ -444,13 +590,13 @@ private fun FileRow(
             val rowIconScale = (iconSizeDp / 24f).coerceIn(0.65f, 1.75f)
             IconButton(
                 onClick = { onLongClick(); showMenu = true },
-                modifier = Modifier.size((if (compact) 20f else 26f).dp)
+                modifier = Modifier.size((if (compact) 20f else 32f).dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = strings.actions,
-                    modifier = Modifier.size(((if (compact) 13f else 15f) * rowIconScale).coerceIn(11f, 22f).dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    modifier = Modifier.size(((if (compact) 13f else 18f) * rowIconScale).coerceIn(11f, 24f).dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                 )
             }
         }
@@ -460,6 +606,9 @@ private fun FileRow(
             DropdownMenuItem(text = { Text(strings.ctxRangeSelect) }, onClick = { showMenu = false; onRangeSelect() })
             if (node.isDirectory && (node.scheme == FileScheme.LOCAL || node.scheme == FileScheme.ROOT)) {
                 DropdownMenuItem(text = { Text(strings.ctxOpenTerminalHere) }, onClick = { showMenu = false; onAction("terminal") })
+            }
+            if (!node.isDirectory && MimeTypeResolver.mediaKind(node) != null) {
+                DropdownMenuItem(text = { Text(strings.ctxOpenMediaPlayer) }, onClick = { showMenu = false; onAction("media") })
             }
             if (!node.isDirectory) {
                 DropdownMenuItem(text = { Text(strings.ctxOpenTextEditor) }, onClick = { showMenu = false; onAction("text") })
@@ -485,6 +634,56 @@ private fun FileRow(
 }
 
 @Composable
+private fun MetaDot(fontScale: Float) {
+    Text(
+        text = "·",
+        fontSize = (10.5f * fontScale).sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    )
+}
+
+@Composable
+private fun PermissionPill(
+    text: String,
+    compact: Boolean,
+    highlight: Boolean,
+    fontScale: Float
+) {
+    val borderColor = if (highlight) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+    }
+    val bgColor = if (highlight) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f)
+    }
+    val textColor = if (highlight) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(0.8.dp, borderColor)
+    ) {
+        Text(
+            text = text,
+            fontSize = ((if (compact) 7.5f else 9.2f) * fontScale).sp,
+            fontFamily = FontFamily.Monospace,
+            color = textColor,
+            maxLines = 1,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 4.dp else 7.dp,
+                vertical = if (compact) 0.5.dp else 1.5.dp
+            )
+        )
+    }
+}
+
+@Composable
 private fun FileThumbnailOrIcon(
     node: FileNode,
     isSelected: Boolean,
@@ -492,8 +691,8 @@ private fun FileThumbnailOrIcon(
     iconSizeDp: Float
 ) {
     val strings = LocalArcStrings.current
-    val boxSize = (if (compact) iconSizeDp else iconSizeDp + 4f).dp
-    val iconSize = (boxSize.value * 0.62f).dp
+    val boxSize = (if (compact) iconSizeDp else iconSizeDp + 10f).dp
+    val iconSize = (boxSize.value * (if (compact) 0.62f else 0.58f)).dp
     val corner = (boxSize.value * 0.28f).dp
     if (isSelected) {
         Box(
@@ -502,6 +701,7 @@ private fun FileThumbnailOrIcon(
                 .size(boxSize)
                 .clip(RoundedCornerShape(corner))
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(corner))
         ) {
             Icon(
                 imageVector = Icons.Filled.CheckCircle,
@@ -512,7 +712,7 @@ private fun FileThumbnailOrIcon(
         }
         return
     }
-    if (node.scheme == FileScheme.LOCAL && MimeTypeResolver.isImage(node)) {
+    if (node.scheme == FileScheme.LOCAL && MimeTypeResolver.isImage(node) && node.extension != "svg") {
         AsyncImage(
             model = File(node.path),
             contentDescription = node.name,

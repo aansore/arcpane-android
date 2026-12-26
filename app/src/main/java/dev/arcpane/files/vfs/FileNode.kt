@@ -18,7 +18,8 @@ data class FileNode(
     val mimeType: String,
     val scheme: FileScheme,
     val connectionId: String? = null,
-    val isReadOnly: Boolean = false
+    val isReadOnly: Boolean = false,
+    val childCount: Int? = null
 ) {
     val extension: String
         get() {

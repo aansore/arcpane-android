@@ -11,8 +11,13 @@ A modern, high-performance **native Android dual-pane file manager** built with 
 
 ## 核心特性 / Features
 
-- **中英双语 & 紧凑双栏触控切换 / Bilingual (EN/ZH) & Dual-Pane Sizing**  
-  默认跟随系统语言并支持在侧边抽屉即时切换 **跟随系统 / 中文 / English**（DataStore 持久化，无重启闪屏）；MT 风格高密度并排双栏与单栏一键切换，**触摸任意栏位即刻激活**（无需二次点按）；精简 44dp 顶栏，内置 **字体大小（75%–125%）** 与 **图标大小（16dp–42dp）** 滑块、`[-]`/`[+]` 微调按钮、实时预览及重置；Obsidian Slate 深色 / 纯黑 OLED / Arctic Pearl 浅色三套调色板与动态取色；通知条悬浮于侧边抽屉之上。
+- **Midnight Steel 深邃玻璃态 UI & 双语紧凑双栏 / Midnight Steel UI & Bilingual Dual-Pane**  
+  采用 `#0D1119` 深邃蓝灰画布、青绿渐变存储进度条、描边胶囊徽章、圆角悬浮玻璃底栏（`新建` 青色发光胶囊）与独立卡片式侧边抽屉；默认跟随系统语言并支持即时切换 **跟随系统 / 中文 / English**；MT 风格并排双栏与单栏一键切换，**触摸任意栏位即刻激活**；内置字体（`75%–125%`）与图标大小（`16dp–42dp`）微调及实时预览；深色 / 纯黑 OLED / 浅色三套调色板与动态取色。
+- **内置多格式图片 / 视频 / 音频播放器 / Built-In Multi-Format Media Players**  
+  全 VFS 源（Local / Root / Archive / FTP / SMB / SFTP）点击媒体文件**默认使用内置播放器打开**并自动挂载同目录播放列表：
+  - **图片查看器**：Coil + `coil-gif` / `coil-svg` / `ImageDecoder`，支持 `PNG/JPG/GIF/WEBP/BMP/SVG/HEIC/AVIF/TIFF/DNG`、左右翻页、双指缩放/双击放大、90° 旋转与信息面板。
+  - **视频播放器**：轻量 `media3-exoplayer` + `TextureView`，支持 `MP4/MKV/WEBM/AVI/MOV/3GP/TS/FLV/WMV/MPEG/OGV/RMVB/VOB`，**默认长按 `2.0x` 倍速播放**（可选 `1.5x–3.0x`，松开即恢复）、双击快退/播放/快进、滑动调节进度/亮度/音量、比例切换、锁定与横竖屏切换。
+  - **音频播放器**：支持 `MP3/WAV/FLAC/OGG/OPUS/M4A/AAC/AMR/WMA/AIFF/APE/MIDI/AC3/MKA`，内嵌封面与 ID3 解析、列表/单曲/随机模式、倍速调节与播放列表弹窗。
 - **本地与 Root 文件管理（支持 `Android/data`） / Local & Root Management**  
   适配 Android 11+ `MANAGE_EXTERNAL_STORAGE`；集成 `libsu`（兼容 Magisk / KernelSU / APatch），自动将 `/storage/emulated/<uid>/Android/(data|obb)` 与 `/sdcard/Android/(data|obb)` 解析至 `/data/media/<uid>/...`，采用兼容 toybox 的多级 `ls -lan` + `FileSystemManager` 列表与读写回退策略，支持真实 Unix 权限与软链接、`chmod` 八进制面板及只读分区提示。
 - **Termux 风格原生 PTY 交互式终端 / Termux-Inspired Native PTY Terminal**  
@@ -39,7 +44,7 @@ A modern, high-performance **native Android dual-pane file manager** built with 
 
 ```mermaid
 flowchart TD
-    UI["Jetpack Compose UI (Compact Explorer / Native PTY Terminal / Multi-Tab Text / Hex)"] --> VM["ViewModels (Koin DI)"]
+    UI["Jetpack Compose UI (Midnight Steel / PTY Terminal / Text / Hex / Media Players)"] --> VM["ViewModels (Koin DI)"]
     UI --> SCALE["ArcPaneUiScale (Custom Font Scale & Icon Size)"]
     UI --> SN["Overlay SnackbarHost (Above Drawer)"]
     VM --> VFS["VfsRegistry & FileSystemProvider Interface"]
@@ -53,7 +58,8 @@ flowchart TD
     POOL --> S["SmbFileSystemProvider (smbj + srvsvc NetrShareEnum)"]
     POOL --> SF["SftpFileSystemProvider (mwiede/jsch + TOFU known_hosts)"]
     VM --> ED["VfsEditorBridge (Chunked Text / Paged Hex Engines)"]
-    VM --> EX["ExternalOpenBridge (FileProvider + LRU/TTL Cache)"]
+    VM --> EX["ExternalOpenBridge (FileProvider + VFS Media Staging Cache)"]
+    EX --> MEDIA["ImageViewer (Coil GIF/SVG) / VideoPlayer & AudioPlayer (Media3 ExoPlayer)"]
     VM --> CR["RemoteConnectionRepository (Android Keystore AES-GCM)"]
     VM --> KH["KnownHostsRepository (known_hosts.json + HostKeyCoordinator)"]
 ```
@@ -77,7 +83,7 @@ flowchart TD
 本项目使用 **GitHub Actions (Node 24 原生 Actions)** 作为唯一编译器（含预装 NDK + CMake 编译 `libarcpane_pty.so`）与打包签名环境（无本地 Android SDK 依赖，无二进制 `gradle-wrapper.jar`）：
 
 - **CI (`.github/workflows/ci.yml`)**：推送至 `main` 时自动使用 Temurin JDK 17、Gradle `8.11.1` 与 runner NDK/CMake 执行 `testDebugUnitTest lintDebug assembleDebug` 并上传分架构 Debug APK (`arcpane-debug-apks`)、单测与 Lint 报告。
-- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.1`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，开启 R8 full mode 与资源优化，按架构编译并签名发布 4 个独立 APK（`ArcPane-<tag>-arm64-v8a-release.apk`、`armeabi-v7a`、`x86`、`x86_64`）与 `SHA256SUMS.txt`（主流手机请选择 `arm64-v8a`）。
+- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.2`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，开启 R8 full mode 与资源优化，按架构编译并签名发布 4 个独立 APK（`ArcPane-<tag>-arm64-v8a-release.apk`、`armeabi-v7a`、`x86`、`x86_64`）与 `SHA256SUMS.txt`（主流手机请选择 `arm64-v8a`）。
 
 已升级至 Node 24 原生 Actions：`actions/checkout@v6`、`actions/setup-java@v5`、`gradle/actions/setup-gradle@v6`、`actions/upload-artifact@v7`、`softprops/action-gh-release@v3`。
 
@@ -90,7 +96,7 @@ flowchart TD
 - **Gradle** `8.11.1` · **AGP** `8.7.3` · **Kotlin** `2.0.21` · **Compose BOM** `2024.12.01` · **JDK** `17` · **CMake/NDK**（pure C11 `libarcpane_pty.so`）
 - **minSdk** `26` (Android 8.0) · **targetSdk** `35` · **compileSdk** `35`
 - **Application ID**: `dev.arcpane.files`
-- **核心库**: Koin 4.0, libsu 6.0, Apache Commons Compress 1.27.1, XZ 1.10, zip4j 2.11.5, junrar 7.5.5, smbj 0.14.0, commons-net 3.11.1, mwiede/jsch 0.2.21, Coil 2.7.0, DataStore 1.1.1
+- **核心库**: Koin 4.0, libsu 6.0, Apache Commons Compress 1.27.1, XZ 1.10, zip4j 2.11.5, junrar 7.5.5, smbj 0.14.0, commons-net 3.11.1, mwiede/jsch 0.2.21, Coil 2.7.0 (`coil-compose` / `coil-gif` / `coil-svg`), Media3 ExoPlayer 1.5.1, DataStore 1.1.1
 
 ---
 

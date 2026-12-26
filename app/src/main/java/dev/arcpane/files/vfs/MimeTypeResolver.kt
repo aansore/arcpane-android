@@ -1,5 +1,11 @@
 package dev.arcpane.files.vfs
 
+enum class MediaKind {
+    IMAGE,
+    VIDEO,
+    AUDIO
+}
+
 /**
  * Pure Kotlin MIME resolver so VFS providers and unit tests do not depend on android.webkit.MimeTypeMap.
  */
@@ -50,27 +56,59 @@ object MimeTypeResolver {
         "png" to "image/png",
         "jpg" to "image/jpeg",
         "jpeg" to "image/jpeg",
+        "jpe" to "image/jpeg",
+        "jfif" to "image/jpeg",
         "gif" to "image/gif",
         "webp" to "image/webp",
         "bmp" to "image/bmp",
         "svg" to "image/svg+xml",
         "heic" to "image/heic",
+        "heif" to "image/heif",
+        "avif" to "image/avif",
         "ico" to "image/x-icon",
+        "tif" to "image/tiff",
+        "tiff" to "image/tiff",
+        "dng" to "image/x-adobe-dng",
         // Audio
         "mp3" to "audio/mpeg",
         "wav" to "audio/wav",
         "flac" to "audio/flac",
         "ogg" to "audio/ogg",
+        "oga" to "audio/ogg",
         "opus" to "audio/opus",
         "m4a" to "audio/mp4",
+        "m4b" to "audio/mp4",
         "aac" to "audio/aac",
+        "amr" to "audio/amr",
+        "wma" to "audio/x-ms-wma",
+        "aiff" to "audio/aiff",
+        "aif" to "audio/aiff",
+        "ape" to "audio/x-ape",
+        "mid" to "audio/midi",
+        "midi" to "audio/midi",
+        "wv" to "audio/x-wavpack",
+        "ac3" to "audio/ac3",
+        "mka" to "audio/x-matroska",
         // Video
         "mp4" to "video/mp4",
+        "m4v" to "video/mp4",
         "mkv" to "video/x-matroska",
         "webm" to "video/webm",
         "avi" to "video/x-msvideo",
         "mov" to "video/quicktime",
         "3gp" to "video/3gpp",
+        "3gpp" to "video/3gpp",
+        "ts" to "video/mp2t",
+        "m2ts" to "video/mp2t",
+        "mts" to "video/mp2t",
+        "flv" to "video/x-flv",
+        "f4v" to "video/x-f4v",
+        "wmv" to "video/x-ms-wmv",
+        "mpg" to "video/mpeg",
+        "mpeg" to "video/mpeg",
+        "ogv" to "video/ogg",
+        "rmvb" to "video/vnd.rn-realvideo",
+        "vob" to "video/dvd",
         // Archives & Packages
         "zip" to "application/zip",
         "apk" to "application/vnd.android.package-archive",
@@ -136,7 +174,21 @@ object MimeTypeResolver {
     }
 
     fun isImage(node: FileNode): Boolean =
-        !node.isDirectory && node.mimeType.startsWith("image/") && node.extension != "svg"
+        !node.isDirectory && node.mimeType.startsWith("image/")
+
+    fun isVideo(node: FileNode): Boolean =
+        !node.isDirectory && node.mimeType.startsWith("video/")
+
+    fun isAudio(node: FileNode): Boolean =
+        !node.isDirectory && node.mimeType.startsWith("audio/")
+
+    fun mediaKind(node: FileNode): MediaKind? = when {
+        node.isDirectory -> null
+        node.mimeType.startsWith("image/") -> MediaKind.IMAGE
+        node.mimeType.startsWith("video/") -> MediaKind.VIDEO
+        node.mimeType.startsWith("audio/") -> MediaKind.AUDIO
+        else -> null
+    }
 
     fun isBrowseableArchive(name: String): Boolean {
         val lower = name.lowercase()

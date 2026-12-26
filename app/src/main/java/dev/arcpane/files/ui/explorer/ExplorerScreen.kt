@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +48,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,6 +84,7 @@ import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
+import dev.arcpane.files.vfs.MediaKind
 import dev.arcpane.files.vfs.VfsUri
 import dev.arcpane.files.vfs.remote.RemoteConnection
 import dev.arcpane.files.vfs.root.RootStatus
@@ -95,6 +101,7 @@ fun ExplorerScreen(
     onOpenTextEditor: (uri: String, readOnly: Boolean) -> Unit,
     onOpenEditorTabs: () -> Unit,
     onOpenHexEditor: (uri: String, readOnly: Boolean) -> Unit,
+    onOpenMedia: (kind: MediaKind, playlist: List<FileNode>, startIndex: Int) -> Unit,
     onOpenTerminal: (initialDir: String, startAsRoot: Boolean, openNewTab: Boolean) -> Unit,
     viewModel: ExplorerViewModel = koinViewModel()
 ) {
@@ -102,9 +109,9 @@ fun ExplorerScreen(
     val strings = LocalArcStrings.current
     val uiScale = LocalArcPaneUiScale.current
     val iconScale = uiScale.iconScale
-    val topBarHeight = (44f + (iconScale - 1f).coerceAtLeast(0f) * 8f).dp
-    val topBarBtnSize = (34f * iconScale).coerceIn(32f, 42f).dp
-    val topBarIconSize = (19f * iconScale).coerceIn(15f, 25f).dp
+    val topBarHeight = (48f + (iconScale - 1f).coerceAtLeast(0f) * 8f).dp
+    val topBarBtnSize = (36f * iconScale).coerceIn(32f, 44f).dp
+    val topBarIconSize = (20f * iconScale).coerceIn(16f, 26f).dp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -188,111 +195,122 @@ fun ExplorerScreen(
                 topBar = {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .height(topBarHeight)
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.size(topBarBtnSize)
-                            ) {
-                                Icon(Icons.Filled.Menu, contentDescription = strings.menu, modifier = Modifier.size((20f * iconScale).coerceIn(16f, 26f).dp))
-                            }
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 4.dp)
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .height(topBarHeight)
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "ArcPane",
-                                    fontSize = (14.5f * uiScale.fontScale).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.size(topBarBtnSize)
                                 ) {
-                                    Text(
-                                        text = if (isDualPane) strings.modeDual else strings.modeSingle,
-                                        fontSize = (8.5f * uiScale.fontScale).sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    Icon(
+                                        Icons.Filled.Menu,
+                                        contentDescription = strings.menu,
+                                        modifier = Modifier.size((21f * iconScale).coerceIn(17f, 26f).dp)
                                     )
                                 }
-                            }
-                            if (openEditorTabsCount > 0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "ArcPane",
+                                        fontSize = (17f * uiScale.fontScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = (-0.2).sp,
+                                        maxLines = 1
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = if (isDualPane) strings.modeDual else strings.modeSingle,
+                                            fontSize = (10f * uiScale.fontScale).sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.5.dp)
+                                        )
+                                    }
+                                }
+                                if (openEditorTabsCount > 0) {
+                                    IconButton(
+                                        onClick = onOpenEditorTabs,
+                                        modifier = Modifier.size(topBarBtnSize)
+                                    ) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ) {
+                                                    Text("$openEditorTabsCount", fontSize = 8.sp)
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Filled.EditNote, contentDescription = strings.openEditorTabs, modifier = Modifier.size(topBarIconSize))
+                                        }
+                                    }
+                                }
                                 IconButton(
-                                    onClick = onOpenEditorTabs,
+                                    onClick = {
+                                        onOpenTerminal(viewModel.activeLocalDirForTerminal(), rootActive, false)
+                                    },
+                                    modifier = Modifier.size(topBarBtnSize)
+                                ) {
+                                    Icon(Icons.Filled.Terminal, contentDescription = strings.terminal, modifier = Modifier.size(topBarIconSize))
+                                }
+                                IconButton(
+                                    onClick = { showSearch = !showSearch },
+                                    modifier = Modifier.size(topBarBtnSize)
+                                ) {
+                                    Icon(Icons.Filled.Search, contentDescription = strings.search, modifier = Modifier.size(topBarIconSize))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.toggleDualPane() },
+                                    modifier = Modifier.size(topBarBtnSize)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDualPane) Icons.Filled.ViewStream else Icons.Filled.ViewColumn,
+                                        contentDescription = strings.toggleDualSinglePane,
+                                        modifier = Modifier.size(topBarIconSize)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.toggleTransferSheet(true) },
                                     modifier = Modifier.size(topBarBtnSize)
                                 ) {
                                     BadgedBox(
                                         badge = {
-                                            Badge(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ) {
-                                                Text("$openEditorTabsCount", fontSize = 8.sp)
+                                            if (activeTaskCount > 0) {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ) {
+                                                    Text("$activeTaskCount", fontSize = 8.sp)
+                                                }
                                             }
                                         }
                                     ) {
-                                        Icon(Icons.Filled.EditNote, contentDescription = strings.openEditorTabs, modifier = Modifier.size(topBarIconSize))
+                                        Icon(Icons.Filled.SyncAlt, contentDescription = strings.transfers, modifier = Modifier.size(topBarIconSize))
                                     }
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    onOpenTerminal(viewModel.activeLocalDirForTerminal(), rootActive, false)
-                                },
-                                modifier = Modifier.size(topBarBtnSize)
-                            ) {
-                                Icon(Icons.Filled.Terminal, contentDescription = strings.terminal, modifier = Modifier.size(topBarIconSize))
-                            }
-                            IconButton(
-                                onClick = { showSearch = !showSearch },
-                                modifier = Modifier.size(topBarBtnSize)
-                            ) {
-                                Icon(Icons.Filled.Search, contentDescription = strings.search, modifier = Modifier.size(topBarIconSize))
-                            }
-                            IconButton(
-                                onClick = { viewModel.toggleDualPane() },
-                                modifier = Modifier.size(topBarBtnSize)
-                            ) {
-                                Icon(
-                                    imageVector = if (isDualPane) Icons.Filled.ViewStream else Icons.Filled.ViewColumn,
-                                    contentDescription = strings.toggleDualSinglePane,
-                                    modifier = Modifier.size(topBarIconSize)
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.toggleTransferSheet(true) },
-                                modifier = Modifier.size(topBarBtnSize)
-                            ) {
-                                BadgedBox(
-                                    badge = {
-                                        if (activeTaskCount > 0) {
-                                            Badge(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ) {
-                                                Text("$activeTaskCount", fontSize = 8.sp)
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Icon(Icons.Filled.SyncAlt, contentDescription = strings.transfers, modifier = Modifier.size(topBarIconSize))
-                                }
-                            }
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            )
                         }
                     }
                 },
@@ -339,14 +357,15 @@ fun ExplorerScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -364,16 +383,17 @@ fun ExplorerScreen(
 
                     AnimatedVisibility(visible = showSearch) {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedTextField(
@@ -389,7 +409,7 @@ fun ExplorerScreen(
                                         viewModel.updateSearch(state.activePane, "")
                                         showSearch = false
                                     },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Filled.Close, contentDescription = strings.closeSearch, modifier = Modifier.size(18.dp))
                                 }
@@ -420,6 +440,7 @@ fun ExplorerScreen(
                         viewModel.setActivePane(paneId)
                         when (action) {
                             "toggle" -> viewModel.toggleSelection(paneId, node.uri)
+                            "media" -> viewModel.openNodeInBuiltInMedia(paneId, node, onOpenMedia)
                             "text" -> onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
                             "hex" -> onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
                             "open_with" -> viewModel.showOpenWith(node)
@@ -468,7 +489,7 @@ fun ExplorerScreen(
                                 onActivate = { viewModel.setActivePane(PaneId.LEFT) },
                                 onBreadcrumbClick = { viewModel.navigateTo(PaneId.LEFT, it) },
                                 onUpClick = { viewModel.navigateUp(PaneId.LEFT) },
-                                onEntryClick = { viewModel.onEntryClick(PaneId.LEFT, it, onOpenTextEditor, onOpenHexEditor) },
+                                onEntryClick = { viewModel.onEntryClick(PaneId.LEFT, it, onOpenTextEditor, onOpenHexEditor, onOpenMedia) },
                                 onEntryLongClick = { viewModel.setActivePane(PaneId.LEFT) },
                                 onRefresh = { viewModel.refreshPane(PaneId.LEFT) },
                                 onSortChange = { f, asc -> viewModel.setSort(PaneId.LEFT, f, asc) },
@@ -484,7 +505,7 @@ fun ExplorerScreen(
                                 onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onBreadcrumbClick = { viewModel.navigateTo(PaneId.RIGHT, it) },
                                 onUpClick = { viewModel.navigateUp(PaneId.RIGHT) },
-                                onEntryClick = { viewModel.onEntryClick(PaneId.RIGHT, it, onOpenTextEditor, onOpenHexEditor) },
+                                onEntryClick = { viewModel.onEntryClick(PaneId.RIGHT, it, onOpenTextEditor, onOpenHexEditor, onOpenMedia) },
                                 onEntryLongClick = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onRefresh = { viewModel.refreshPane(PaneId.RIGHT) },
                                 onSortChange = { f, asc -> viewModel.setSort(PaneId.RIGHT, f, asc) },
@@ -504,7 +525,7 @@ fun ExplorerScreen(
                             onActivate = {},
                             onBreadcrumbClick = { viewModel.navigateTo(pane.id, it) },
                             onUpClick = { viewModel.navigateUp(pane.id) },
-                            onEntryClick = { viewModel.onEntryClick(pane.id, it, onOpenTextEditor, onOpenHexEditor) },
+                            onEntryClick = { viewModel.onEntryClick(pane.id, it, onOpenTextEditor, onOpenHexEditor, onOpenMedia) },
                             onEntryLongClick = {},
                             onRefresh = { viewModel.refreshPane(pane.id) },
                             onSortChange = { f, asc -> viewModel.setSort(pane.id, f, asc) },
@@ -513,7 +534,6 @@ fun ExplorerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -527,7 +547,7 @@ fun ExplorerScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 14.dp, vertical = 54.dp)
+                .padding(horizontal = 14.dp, vertical = 64.dp)
         ) { data ->
             Snackbar(
                 snackbarData = data,
@@ -626,6 +646,10 @@ fun ExplorerScreen(
     state.openWithNode?.let { node ->
         OpenWithDialog(
             node = node,
+            onOpenBuiltInMedia = {
+                viewModel.dismissOpenWith()
+                viewModel.openNodeInBuiltInMedia(state.activePane, node, onOpenMedia)
+            },
             onOpenTextEditor = {
                 viewModel.dismissOpenWith()
                 onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
@@ -698,18 +722,26 @@ private fun MtQuickActionBar(
 ) {
     val strings = LocalArcStrings.current
     var showNewMenu by remember { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
+    val dockShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(dockShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.99f)
+                    )
+                )
+            )
+            .border(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f), dockShape)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(vertical = 3.dp, horizontal = 3.dp),
+                .padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -718,7 +750,13 @@ private fun MtQuickActionBar(
             QuickActionButton(Icons.Filled.Sync, strings.actionSync, fontScale, onSync, enabled = isDualPane)
             QuickActionButton(Icons.Filled.SwapHoriz, strings.actionSwap, fontScale, onSwap, enabled = isDualPane)
             Box {
-                QuickActionButton(Icons.Filled.Add, strings.actionNew, fontScale, { showNewMenu = true })
+                QuickActionButton(
+                    icon = Icons.Filled.Add,
+                    label = strings.actionNew,
+                    fontScale = fontScale,
+                    onClick = { showNewMenu = true },
+                    highlighted = true
+                )
                 DropdownMenu(
                     expanded = showNewMenu,
                     onDismissRequest = { showNewMenu = false }
@@ -751,26 +789,28 @@ private fun SelectionActionBar(
     onClear: () -> Unit
 ) {
     val strings = LocalArcStrings.current
+    val dockShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     Surface(
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        shape = dockShape,
         color = MaterialTheme.colorScheme.primaryContainer,
-        shadowElevation = 6.dp,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(top = 2.dp, bottom = 3.dp, start = 3.dp, end = 3.dp)
+                .padding(top = 5.dp, bottom = 6.dp, start = 4.dp, end = 4.dp)
         ) {
             Text(
                 text = strings.selectedCountLabel(selectedCount),
-                fontSize = (9f * fontScale).sp,
+                fontSize = (9.5f * fontScale).sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 1.dp)
+                    .padding(bottom = 3.dp)
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -795,31 +835,58 @@ private fun QuickActionButton(
     label: String,
     fontScale: Float,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    highlighted: Boolean = false
 ) {
-    val tint = if (enabled) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    val primary = MaterialTheme.colorScheme.primary
+    val tint = when {
+        highlighted -> primary
+        enabled -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
     }
     val iconScale = LocalArcPaneUiScale.current.iconScale
+    val iconDp = (20f * iconScale).coerceIn(15f, 25f).dp
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size((17f * iconScale).coerceIn(13f, 24f).dp),
-            tint = tint
-        )
+        if (highlighted) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(primary.copy(alpha = 0.20f))
+                    .border(1.dp, primary.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(iconDp),
+                    tint = primary
+                )
+            }
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(iconDp),
+                    tint = tint
+                )
+            }
+        }
         Text(
             text = label,
-            fontSize = (9f * fontScale).sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = (9.5f * fontScale).sp,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             color = tint
         )
     }

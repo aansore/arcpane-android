@@ -2,6 +2,24 @@
 
 All notable changes to ArcPane will be documented in this file.
 
+## [0.2.2] - 2026-12-26
+
+### Added
+- **Built-in Image Viewer (`ImageViewerScreen`)**: multi-format support powered by Coil (`coil-gif` + `coil-svg` + `ImageDecoderDecoder` on API 28+ / `GifDecoder` on API 26–27) covering `PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`, `SVG`, `HEIC`, `HEIF`, `AVIF`, `TIFF`, `DNG`, and `ICO`. Features `HorizontalPager` sibling swiping, pinch-to-zoom (`1x–5x`) and pan, double-tap zoom toggle, 90° rotation, info overlay (resolution/size/MIME/path), and transparent VFS staging via `ExternalOpenBridge.resolveLocalMediaFile`.
+- **Built-in Video Player (`VideoPlayerScreen`)**: powered by lightweight `media3-exoplayer:1.5.1` rendered via Compose `AndroidView(TextureView)` (no `media3-ui` bloat) for `MP4`, `M4V`, `MKV`, `WEBM`, `AVI`, `MOV`, `3GP`, `TS`/`M2TS`, `FLV`, `WMV`, `MPG`/`MPEG`, `OGV`, `RMVB`, and `VOB`. Defaults to **long-press `2.0x` speed boost** (configurable `1.5x–3.0x`) with haptic feedback and a glowing top-center pill indicator; restores playback speed immediately on release. Includes double-tap `-10s` / play-pause / `+10s`, horizontal drag seek scrub, vertical left brightness / right volume gestures, Fit/Fill/Stretch aspect ratio modes, screen lock, orientation toggle, loop toggle, playlist prev/next, and `FLAG_KEEP_SCREEN_ON`.
+- **Built-in Audio Player (`AudioPlayerScreen`)**: powered by `media3-exoplayer:1.5.1` for `MP3`, `WAV`, `FLAC`, `OGG`/`OGA`, `OPUS`, `M4A`/`M4B`, `AAC`, `AMR`, `WMA`, `AIFF`, `APE`, `MIDI`, `WV`, `AC3`, and `MKA`. Displays embedded album cover art & ID3 metadata via `MediaMetadataRetriever` (with Midnight Steel fallback artwork), seek slider, `List` / `Repeat One` / `Shuffle` modes, playback speed selector (`0.5x–2.0x`), folder playlist bottom sheet, and auto-advance.
+- **Default Built-In Media Routing**: tapping image, video, or audio files across Local, Root, Archive, FTP, SMB, and SFTP now opens the corresponding built-in player by default with the current pane's sorted sibling playlist; context menu (`Play in ArcPane`) and `OpenWithDialog` also expose the built-in players alongside external apps.
+- Directory item counts (`childCount`) in `LocalFileSystemProvider` for directories with up to 120 entries, plus inline `StatFs` storage gradient bar in single-pane local mode.
+- Unit tests in `MediaPlaybackLogicTest` and expanded `MimeTypeResolverTest` / `ArcStringsTest` covering multi-format media classification, aspect ratio sizing, duration/speed formatting, playlist wrap/shuffle, and v0.2.2 EN/ZH labels.
+
+### Changed
+- **Midnight Steel Dark-Glass UI Redesign**:
+  - Updated default dark palette (`#0D1119` canvas, `#111824` top bar, `#151D2B` elevated row cards, `#253348` borders, `#38BDF8` → `#2DD4BF` cyan-teal gradient storage bar) and defaulted `dynamicColor = false` so the signature aesthetic renders immediately on Android 12+ (still toggleable).
+  - **Explorer Main Screen**: 48dp top bar with hairline divider and outlined cyan `SINGLE`/`DUAL` pill badge; full-bleed single-pane list with outlined scheme badge, clean cyan-highlighted active breadcrumb, inline storage bar, spacious hairline-divided rows with `yyyy-MM-dd HH:mm · N items · [drwxrwx---]` outlined permission pills, and a rounded-top dark-glass bottom dock featuring a glowing cyan `+` pill on `New`/`新建`.
+  - **Side Navigation Drawer**: 304dp rounded-end drawer with unboxed header and outlined teal `v0.2.2` badge, subtitle capsule, standalone outlined storage card, outside section headers with individual outlined dark-glass row cards for Workspace/Bookmarks/Remote/Trusted SSH, cyan Root switch with shortcut chips, and outlined pill chips for Language & Theme selectors.
+- Added `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"` on `MainActivity` so rotating during video playback preserves player state.
+- Bumped version to `0.2.2` (`versionCode` base `4`, per-ABI `41`–`44`).
+
 ## [0.2.1] - 2026-12-21
 
 ### Added

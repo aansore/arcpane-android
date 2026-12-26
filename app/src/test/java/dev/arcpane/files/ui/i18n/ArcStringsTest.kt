@@ -61,5 +61,20 @@ class ArcStringsTest {
         assertEquals("已选 3 项", zh.selectedCountLabel(3))
         assertEquals("3 selected", en.selectedCountLabel(3))
         assertEquals("↑ 12 行 · 回到底部↓", zh.scrollbackLinesPill(12))
+
+        // v0.2.2 strings
+        assertEquals("Copy", en.actionCopyToOther)
+        assertEquals("复制", zh.actionCopyToOther)
+        assertEquals("Move", en.actionMoveToOther)
+        assertEquals("移动", zh.actionMoveToOther)
+        assertEquals("Storage: 10 GB / 100 GB (10% used)", en.storageBarLabel("10 GB", "100 GB", 10))
+        assertEquals("存储空间: 10 GB / 100 GB (已用 10%)", zh.storageBarLabel("10 GB", "100 GB", 10))
+        assertEquals("5 items", en.itemCount(5))
+        assertEquals("5 项", zh.itemCount(5))
+        assertEquals("» 2.0x Speed Boost", en.videoSpeedBoostActive("2.0x"))
+        assertEquals("» 2.0x 倍速播放中", zh.videoSpeedBoostActive("2.0x"))
+        assertTrue(en.builtInImageViewer.isNotBlank() && zh.builtInImageViewer.isNotBlank())
+        assertTrue(en.builtInVideoPlayer.isNotBlank() && zh.builtInVideoPlayer.isNotBlank())
+        assertTrue(en.builtInAudioPlayer.isNotBlank() && zh.builtInAudioPlayer.isNotBlank())
     }
 }

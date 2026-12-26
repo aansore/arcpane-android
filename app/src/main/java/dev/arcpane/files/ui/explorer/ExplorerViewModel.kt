@@ -25,6 +25,7 @@ import dev.arcpane.files.transfer.TransferService
 import dev.arcpane.files.transfer.TransferTask
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
+import dev.arcpane.files.vfs.MediaKind
 import dev.arcpane.files.vfs.MimeTypeResolver
 import dev.arcpane.files.vfs.VfsRegistry
 import dev.arcpane.files.vfs.VfsUri
@@ -366,7 +367,8 @@ class ExplorerViewModel(
         paneId: PaneId,
         node: FileNode,
         onOpenTextEditor: (String, Boolean) -> Unit,
-        onOpenHexEditor: (String, Boolean) -> Unit
+        onOpenHexEditor: (String, Boolean) -> Unit,
+        onOpenMedia: (MediaKind, List<FileNode>, Int) -> Unit
     ) {
         setActivePane(paneId)
         val pane = getPane(paneId)
@@ -382,13 +384,27 @@ class ExplorerViewModel(
             navigateTo(paneId, VfsUri.archive(node.uri, "/"))
             return
         }
-        if (MimeTypeResolver.isLikelyText(node)) {
+        if (MimeTypeResolver.mediaKind(node) != null) {
+            openNodeInBuiltInMedia(paneId, node, onOpenMedia)
+        } else if (MimeTypeResolver.isLikelyText(node)) {
             onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
         } else if (node.extension in setOf("so", "bin", "dex", "img", "elf", "dat")) {
             onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
         } else {
             _uiState.update { it.copy(openWithNode = node) }
         }
+    }
+
+    fun openNodeInBuiltInMedia(
+        paneId: PaneId,
+        node: FileNode,
+        onOpenMedia: (MediaKind, List<FileNode>, Int) -> Unit
+    ) {
+        val kind = MimeTypeResolver.mediaKind(node) ?: return
+        val visibleSiblings = visibleEntries(paneId).filter { MimeTypeResolver.mediaKind(it) == kind }
+        val playlist = if (visibleSiblings.any { it.uri == node.uri }) visibleSiblings else listOf(node)
+        val startIndex = playlist.indexOfFirst { it.uri == node.uri }.coerceAtLeast(0)
+        onOpenMedia(kind, playlist, startIndex)
     }
 
     fun openExternal(node: FileNode, category: ExternalMimeCategory) {

@@ -306,6 +306,54 @@ interface ArcStrings {
     val errArchivePasswordRequired: String
     val errFailedImportKey: (String) -> String
 
+    // v0.2.2 Midnight Steel & built-in media players
+    val storageBarLabel: (String, String, Int) -> String
+    val storagePercentUsed: (String) -> String
+    val itemCount: (Int) -> String
+    val ctxOpenMediaPlayer: String
+    val builtInImageViewer: String
+    val builtInVideoPlayer: String
+    val builtInAudioPlayer: String
+    val mediaLoading: String
+    val mediaLoadFailed: (String) -> String
+    val mediaOpenExternal: String
+    val mediaRotate: String
+    val mediaInfo: String
+    val mediaImageCounter: (Int, Int) -> String
+    val mediaZoomHint: String
+    val mediaDimensions: String
+    val mediaFileSize: String
+    val mediaMimeType: String
+    val mediaPath: String
+    val videoSpeedBoostActive: (String) -> String
+    val videoLongPressHint: (String) -> String
+    val videoAspectFit: String
+    val videoAspectFill: String
+    val videoAspectStretch: String
+    val videoLockControls: String
+    val videoUnlockControls: String
+    val videoPlaybackSpeed: String
+    val videoLongPressBoostSpeed: String
+    val videoLoopOn: String
+    val videoLoopOff: String
+    val videoBrightness: (Int) -> String
+    val videoVolume: (Int) -> String
+    val videoRotateScreen: String
+    val videoPrev: String
+    val videoNext: String
+    val videoPlay: String
+    val videoPause: String
+    val videoSeekForward: String
+    val videoSeekBack: String
+    val videoEmptySource: String
+    val audioNowPlaying: String
+    val audioUnknownArtist: String
+    val audioUnknownAlbum: String
+    val audioPlaylistTitle: (Int) -> String
+    val audioRepeatList: String
+    val audioRepeatOne: String
+    val audioShuffle: String
+
     fun languageLabel(lang: AppLanguage): String = when (lang) {
         AppLanguage.SYSTEM -> langSystem
         AppLanguage.ZH -> langZh
@@ -410,8 +458,8 @@ private object EnglishArcStrings : ArcStrings {
     override val storagePermissionBanner: String = "All-files access required to browse local storage"
     override val filterPlaceholder: String = "Filter active pane..."
     override val closeSearch: String = "Close search"
-    override val actionCopyToOther: String = "Copy→"
-    override val actionMoveToOther: String = "Move→"
+    override val actionCopyToOther: String = "Copy"
+    override val actionMoveToOther: String = "Move"
     override val actionSync: String = "Sync"
     override val actionSwap: String = "Swap"
     override val actionNew: String = "New"
@@ -670,6 +718,55 @@ private object EnglishArcStrings : ArcStrings {
     override val errReadDirectory: String = "Unable to read directory"
     override val errArchivePasswordRequired: String = "Archive password required"
     override val errFailedImportKey: (String) -> String = { err -> "Failed to import key: $err" }
+
+    override val storageBarLabel: (String, String, Int) -> String = { used, total, pct ->
+        "Storage: $used / $total ($pct% used)"
+    }
+    override val storagePercentUsed: (String) -> String = { pct -> "($pct used)" }
+    override val itemCount: (Int) -> String = { n -> if (n == 1) "1 item" else "$n items" }
+    override val ctxOpenMediaPlayer: String = "Play in ArcPane"
+    override val builtInImageViewer: String = "Built-in Image Viewer"
+    override val builtInVideoPlayer: String = "Built-in Video Player"
+    override val builtInAudioPlayer: String = "Built-in Audio Player"
+    override val mediaLoading: String = "Loading media..."
+    override val mediaLoadFailed: (String) -> String = { err -> "Failed to load media: $err" }
+    override val mediaOpenExternal: String = "Open externally"
+    override val mediaRotate: String = "Rotate"
+    override val mediaInfo: String = "Info"
+    override val mediaImageCounter: (Int, Int) -> String = { idx, total -> "$idx / $total" }
+    override val mediaZoomHint: String = "Pinch or double-tap to zoom"
+    override val mediaDimensions: String = "Resolution"
+    override val mediaFileSize: String = "File size"
+    override val mediaMimeType: String = "Format"
+    override val mediaPath: String = "Path"
+    override val videoSpeedBoostActive: (String) -> String = { s -> "» $s Speed Boost" }
+    override val videoLongPressHint: (String) -> String = { s -> "Hold for $s" }
+    override val videoAspectFit: String = "Fit"
+    override val videoAspectFill: String = "Fill"
+    override val videoAspectStretch: String = "Stretch"
+    override val videoLockControls: String = "Lock"
+    override val videoUnlockControls: String = "Locked · Tap to unlock"
+    override val videoPlaybackSpeed: String = "Speed"
+    override val videoLongPressBoostSpeed: String = "Long-press speed"
+    override val videoLoopOn: String = "Loop on"
+    override val videoLoopOff: String = "Loop off"
+    override val videoBrightness: (Int) -> String = { pct -> "Brightness $pct%" }
+    override val videoVolume: (Int) -> String = { pct -> "Volume $pct%" }
+    override val videoRotateScreen: String = "Rotate screen"
+    override val videoPrev: String = "Previous"
+    override val videoNext: String = "Next"
+    override val videoPlay: String = "Play"
+    override val videoPause: String = "Pause"
+    override val videoSeekForward: String = "+10s"
+    override val videoSeekBack: String = "-10s"
+    override val videoEmptySource: String = "Unable to open video source"
+    override val audioNowPlaying: String = "Now Playing"
+    override val audioUnknownArtist: String = "Unknown artist"
+    override val audioUnknownAlbum: String = "Unknown album"
+    override val audioPlaylistTitle: (Int) -> String = { n -> "Playlist ($n)" }
+    override val audioRepeatList: String = "List"
+    override val audioRepeatOne: String = "One"
+    override val audioShuffle: String = "Shuffle"
 }
 
 @Immutable
@@ -713,8 +810,8 @@ private object ChineseArcStrings : ArcStrings {
     override val storagePermissionBanner: String = "浏览本地存储需要授予所有文件访问权限"
     override val filterPlaceholder: String = "过滤当前栏文件..."
     override val closeSearch: String = "关闭搜索"
-    override val actionCopyToOther: String = "复制→"
-    override val actionMoveToOther: String = "移动→"
+    override val actionCopyToOther: String = "复制"
+    override val actionMoveToOther: String = "移动"
     override val actionSync: String = "同步"
     override val actionSwap: String = "互换"
     override val actionNew: String = "新建"
@@ -973,6 +1070,55 @@ private object ChineseArcStrings : ArcStrings {
     override val errReadDirectory: String = "无法读取目录"
     override val errArchivePasswordRequired: String = "此压缩包需要密码"
     override val errFailedImportKey: (String) -> String = { err -> "导入私钥失败：$err" }
+
+    override val storageBarLabel: (String, String, Int) -> String = { used, total, pct ->
+        "存储空间: $used / $total (已用 $pct%)"
+    }
+    override val storagePercentUsed: (String) -> String = { pct -> "(已用 $pct)" }
+    override val itemCount: (Int) -> String = { n -> "$n 项" }
+    override val ctxOpenMediaPlayer: String = "使用内置播放器打开"
+    override val builtInImageViewer: String = "内置图片查看器"
+    override val builtInVideoPlayer: String = "内置视频播放器"
+    override val builtInAudioPlayer: String = "内置音频播放器"
+    override val mediaLoading: String = "正在加载媒体..."
+    override val mediaLoadFailed: (String) -> String = { err -> "媒体加载失败：$err" }
+    override val mediaOpenExternal: String = "外部打开"
+    override val mediaRotate: String = "旋转"
+    override val mediaInfo: String = "信息"
+    override val mediaImageCounter: (Int, Int) -> String = { idx, total -> "$idx / $total" }
+    override val mediaZoomHint: String = "双指缩放或双击放大"
+    override val mediaDimensions: String = "分辨率"
+    override val mediaFileSize: String = "文件大小"
+    override val mediaMimeType: String = "格式"
+    override val mediaPath: String = "路径"
+    override val videoSpeedBoostActive: (String) -> String = { s -> "» $s 倍速播放中" }
+    override val videoLongPressHint: (String) -> String = { s -> "长按 $s 倍速" }
+    override val videoAspectFit: String = "适应"
+    override val videoAspectFill: String = "填充"
+    override val videoAspectStretch: String = "拉伸"
+    override val videoLockControls: String = "锁定"
+    override val videoUnlockControls: String = "已锁定 · 点击解锁"
+    override val videoPlaybackSpeed: String = "倍速"
+    override val videoLongPressBoostSpeed: String = "长按倍速"
+    override val videoLoopOn: String = "循环已开"
+    override val videoLoopOff: String = "循环已关"
+    override val videoBrightness: (Int) -> String = { pct -> "亮度 $pct%" }
+    override val videoVolume: (Int) -> String = { pct -> "音量 $pct%" }
+    override val videoRotateScreen: String = "旋转屏幕"
+    override val videoPrev: String = "上一个"
+    override val videoNext: String = "下一个"
+    override val videoPlay: String = "播放"
+    override val videoPause: String = "暂停"
+    override val videoSeekForward: String = "+10秒"
+    override val videoSeekBack: String = "-10秒"
+    override val videoEmptySource: String = "无法打开视频源"
+    override val audioNowPlaying: String = "正在播放"
+    override val audioUnknownArtist: String = "未知艺术家"
+    override val audioUnknownAlbum: String = "未知专辑"
+    override val audioPlaylistTitle: (Int) -> String = { n -> "播放列表（$n）" }
+    override val audioRepeatList: String = "列表循环"
+    override val audioRepeatOne: String = "单曲循环"
+    override val audioShuffle: String = "随机播放"
 }
 
 val LocalArcStrings = compositionLocalOf { ArcStrings.english }

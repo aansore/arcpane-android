@@ -20,15 +20,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.arcpane.files.data.ExternalMimeCategory
+import dev.arcpane.files.data.ExternalOpenBridge
 import dev.arcpane.files.ui.editor.HexEditorScreen
 import dev.arcpane.files.ui.editor.TextEditorScreen
 import dev.arcpane.files.ui.editor.TextEditorViewModel
 import dev.arcpane.files.ui.explorer.ExplorerScreen
 import dev.arcpane.files.ui.explorer.ExplorerViewModel
 import dev.arcpane.files.ui.explorer.HostKeyVerificationDialog
+import dev.arcpane.files.ui.media.AudioPlayerScreen
+import dev.arcpane.files.ui.media.ImageViewerScreen
+import dev.arcpane.files.ui.media.VideoPlayerScreen
 import dev.arcpane.files.ui.terminal.TerminalScreen
 import dev.arcpane.files.ui.terminal.TerminalViewModel
 import dev.arcpane.files.ui.theme.ArcPaneTheme
+import dev.arcpane.files.vfs.FileNode
+import dev.arcpane.files.vfs.MediaKind
 import dev.arcpane.files.vfs.remote.InteractiveHostKeyCoordinator
 import dev.arcpane.files.vfs.root.RootStatus
 import org.koin.android.ext.android.inject
@@ -44,6 +51,9 @@ sealed interface AppRoute {
         val openNewTab: Boolean = false,
         val requestId: Long = 0L
     ) : AppRoute
+    data class ImageViewer(val playlist: List<FileNode>, val startIndex: Int) : AppRoute
+    data class VideoPlayer(val playlist: List<FileNode>, val startIndex: Int) : AppRoute
+    data class AudioPlayer(val playlist: List<FileNode>, val startIndex: Int) : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private val textEditorViewModel: TextEditorViewModel by viewModel()
     private val terminalViewModel: TerminalViewModel by viewModel()
     private val hostKeyCoordinator: InteractiveHostKeyCoordinator by inject()
+    private val externalOpenBridge: ExternalOpenBridge by inject()
 
     private var currentRoute by mutableStateOf<AppRoute>(AppRoute.Explorer)
     private var nextTerminalRequestId by mutableLongStateOf(1L)
@@ -117,6 +128,13 @@ class MainActivity : ComponentActivity() {
                             onOpenHexEditor = { uri, ro ->
                                 currentRoute = AppRoute.HexEditor(uri, ro)
                             },
+                            onOpenMedia = { kind, playlist, startIndex ->
+                                currentRoute = when (kind) {
+                                    MediaKind.IMAGE -> AppRoute.ImageViewer(playlist, startIndex)
+                                    MediaKind.VIDEO -> AppRoute.VideoPlayer(playlist, startIndex)
+                                    MediaKind.AUDIO -> AppRoute.AudioPlayer(playlist, startIndex)
+                                }
+                            },
                             onOpenTerminal = { dir, root, openNewTab ->
                                 val reqId = nextTerminalRequestId++
                                 currentRoute = AppRoute.Terminal(dir, root, openNewTab, reqId)
@@ -158,6 +176,36 @@ class MainActivity : ComponentActivity() {
                                 explorerViewModel.refreshPane(explorerState.activePane)
                             },
                             viewModel = terminalViewModel
+                        )
+
+                        is AppRoute.ImageViewer -> ImageViewerScreen(
+                            playlist = route.playlist,
+                            initialIndex = route.startIndex,
+                            externalOpenBridge = externalOpenBridge,
+                            onOpenExternal = { node ->
+                                explorerViewModel.openExternal(node, ExternalMimeCategory.IMAGE)
+                            },
+                            onClose = { currentRoute = AppRoute.Explorer }
+                        )
+
+                        is AppRoute.VideoPlayer -> VideoPlayerScreen(
+                            playlist = route.playlist,
+                            initialIndex = route.startIndex,
+                            externalOpenBridge = externalOpenBridge,
+                            onOpenExternal = { node ->
+                                explorerViewModel.openExternal(node, ExternalMimeCategory.VIDEO)
+                            },
+                            onClose = { currentRoute = AppRoute.Explorer }
+                        )
+
+                        is AppRoute.AudioPlayer -> AudioPlayerScreen(
+                            playlist = route.playlist,
+                            initialIndex = route.startIndex,
+                            externalOpenBridge = externalOpenBridge,
+                            onOpenExternal = { node ->
+                                explorerViewModel.openExternal(node, ExternalMimeCategory.AUDIO)
+                            },
+                            onClose = { currentRoute = AppRoute.Explorer }
                         )
                     }
 

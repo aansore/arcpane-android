@@ -33,8 +33,8 @@ android {
         applicationId = "dev.arcpane.files"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "zh", "zh-rCN")
@@ -193,7 +193,7 @@ androidComponents {
             }?.identifier
             val abiOffset = abiVersionCodes[abi]
             if (abiOffset != null) {
-                output.versionCode.set(3 * 10 + abiOffset)
+                output.versionCode.set(4 * 10 + abiOffset)
             }
         }
     }
@@ -234,6 +234,9 @@ dependencies {
     implementation(libs.jsch)
 
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
+    implementation(libs.coil.svg)
+    implementation(libs.androidx.media3.exoplayer)
     implementation(libs.slf4j.nop)
 
     testImplementation(libs.junit)

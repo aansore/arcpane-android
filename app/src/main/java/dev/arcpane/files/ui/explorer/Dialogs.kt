@@ -402,18 +402,30 @@ private fun BitCheck(label: String, checked: Boolean, onToggle: () -> Unit) {
 @Composable
 fun OpenWithDialog(
     node: FileNode,
+    onOpenBuiltInMedia: (() -> Unit)? = null,
     onOpenTextEditor: () -> Unit,
     onOpenHexEditor: () -> Unit,
     onOpenExternal: (ExternalMimeCategory) -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings = LocalArcStrings.current
+    val mediaKind = dev.arcpane.files.vfs.MimeTypeResolver.mediaKind(node)
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
         title = { Text(strings.openWithTitle(node.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (onOpenBuiltInMedia != null && mediaKind != null) {
+                    val mediaLabel = when (mediaKind) {
+                        dev.arcpane.files.vfs.MediaKind.IMAGE -> strings.builtInImageViewer
+                        dev.arcpane.files.vfs.MediaKind.VIDEO -> strings.builtInVideoPlayer
+                        dev.arcpane.files.vfs.MediaKind.AUDIO -> strings.builtInAudioPlayer
+                    }
+                    TextButton(onClick = onOpenBuiltInMedia, modifier = Modifier.fillMaxWidth()) {
+                        Text(mediaLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 TextButton(onClick = onOpenTextEditor, modifier = Modifier.fillMaxWidth()) {
                     Text(strings.builtInTextEditor, modifier = Modifier.fillMaxWidth())
                 }
