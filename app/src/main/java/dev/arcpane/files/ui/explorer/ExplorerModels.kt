@@ -12,15 +12,26 @@ data class BreadcrumbSegment(
     val uri: String
 )
 
+data class ScrollPosition(
+    val index: Int = 0,
+    val offset: Int = 0
+)
+
 data class PaneState(
     val id: PaneId,
     val currentUri: String,
     val entries: List<FileNode> = emptyList(),
+    val entriesLoadedForUri: String = "",
+    val scrollPositions: Map<String, ScrollPosition> = emptyMap(),
     val isLoading: Boolean = false,
     val error: String? = null,
     val sortField: SortField = SortField.NAME,
     val sortAscending: Boolean = true,
     val searchQuery: String = "",
+    val searchResults: List<FileNode> = emptyList(),
+    val isSearching: Boolean = false,
+    val searchScannedDirs: Int = 0,
+    val searchTruncated: Boolean = false,
     val selectedUris: Set<String> = emptySet(),
     val lastSelectedUri: String? = null,
     val backStack: List<String> = emptyList()
@@ -102,7 +113,7 @@ object ExplorerLogic {
                 }
             }
             FileScheme.ROOT -> {
-                segments += BreadcrumbSegment("ROOT:/", VfsUri.root("/"))
+                segments += BreadcrumbSegment("/", VfsUri.root("/"))
                 var running = ""
                 for (part in parsed.path.split('/').filter { it.isNotEmpty() }) {
                     running += "/$part"

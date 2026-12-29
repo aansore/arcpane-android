@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,23 +52,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -79,7 +88,9 @@ import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
 import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
 import dev.arcpane.files.vfs.MimeTypeResolver
+import dev.arcpane.files.vfs.VfsRecursiveSearch
 import dev.arcpane.files.vfs.VfsUri
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,6 +111,7 @@ fun FilePane(
     onRefresh: () -> Unit,
     onSortChange: (SortField, Boolean) -> Unit,
     onRangeSelectTo: (FileNode) -> Unit,
+    onScrollPositionChanged: (uri: String, index: Int, offset: Int) -> Unit,
     onContextMenuAction: (FileNode, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -112,6 +124,7 @@ fun FilePane(
     val headerIconSize = ((if (showCompactDensity) 13f else 18f) * iconScale).coerceIn(11f, 24f).dp
     val currentIsActive by rememberUpdatedState(isActive)
     val currentOnActivate by rememberUpdatedState(onActivate)
+    val currentOnScrollChanged by rememberUpdatedState(onScrollPositionChanged)
     val borderColor by animateColorAsState(
         targetValue = if (isActive) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
@@ -129,7 +142,11 @@ fun FilePane(
     val canGoUp = remember(pane.currentUri) { VfsUri.parent(pane.currentUri) != null }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    val showInlineStorage = !showCompactDensity && parsed.scheme == FileScheme.LOCAL
+    val isSearchActive = pane.searchQuery.isNotBlank()
+    val isCurrentDirLoaded = isSearchActive || pane.entriesLoadedForUri == pane.currentUri
+
+    val showInlineStorage = !showCompactDensity &&
+        (parsed.scheme == FileScheme.LOCAL || parsed.scheme == FileScheme.ROOT)
     val storageStats = remember(parsed.path, showInlineStorage) {
         if (!showInlineStorage) null
         else {
@@ -195,7 +212,6 @@ fun FilePane(
                     .background(
                         when {
                             showCompactDensity && isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                            showCompactDensity -> MaterialTheme.colorScheme.surfaceContainerLow
                             else -> MaterialTheme.colorScheme.surfaceContainerLow
                         }
                     )
@@ -322,7 +338,7 @@ fun FilePane(
 
             HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
 
-            // Inline Storage Progress Bar (single-pane local view matching Midnight Steel mockup)
+            // Inline Storage Progress Bar (single-pane local / root view)
             if (storageStats != null) {
                 val (used, total, fraction) = storageStats
                 val pctInt = (fraction * 100f).roundToInt()
@@ -366,15 +382,39 @@ fun FilePane(
                 HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
 
-            // File list
+            // File list with per-URI scroll position preservation
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    pane.isLoading && visibleEntries.isEmpty() -> {
+                    !isCurrentDirLoaded && pane.isLoading -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                     }
-                    pane.error != null -> {
+                    isSearchActive && pane.isSearching && visibleEntries.isEmpty() -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = strings.searchingSubdirs,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    isSearchActive && !pane.isSearching && visibleEntries.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = strings.searchNoResults,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    !isSearchActive && pane.error != null -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -389,7 +429,7 @@ fun FilePane(
                             )
                         }
                     }
-                    visibleEntries.isEmpty() -> {
+                    !isSearchActive && visibleEntries.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 text = strings.emptyFolder,
@@ -401,30 +441,65 @@ fun FilePane(
                     else -> {
                         val datePattern = if (showCompactDensity) "yy-MM-dd HH:mm" else "yyyy-MM-dd HH:mm"
                         val dateFormat = remember(datePattern) { SimpleDateFormat(datePattern, Locale.US) }
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(
-                                items = visibleEntries,
-                                key = { it.uri }
-                            ) { node ->
-                                val isSelected = node.uri in pane.selectedUris
-                                FileRow(
-                                    node = node,
-                                    isSelected = isSelected,
-                                    compact = showCompactDensity,
-                                    fontScale = fontScale,
-                                    iconSizeDp = uiScale.iconSizeDp,
-                                    dateFormat = dateFormat,
-                                    onClick = { onEntryClick(node) },
-                                    onLongClick = { onEntryLongClick(node) },
-                                    onRangeSelect = { onRangeSelectTo(node) },
-                                    onAction = { action -> onContextMenuAction(node, action) }
-                                )
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                        alpha = if (showCompactDensity) 0.28f else 0.50f
+                        key(pane.id, pane.currentUri, isSearchActive) {
+                            val saved = if (isSearchActive) {
+                                ScrollPosition()
+                            } else {
+                                pane.scrollPositions[pane.currentUri] ?: ScrollPosition()
+                            }
+                            val initIndex = if (visibleEntries.isEmpty()) 0 else saved.index.coerceIn(0, visibleEntries.lastIndex)
+                            val initOffset = if (visibleEntries.isEmpty()) 0 else saved.offset.coerceAtLeast(0)
+                            val listState = rememberLazyListState(
+                                initialFirstVisibleItemIndex = initIndex,
+                                initialFirstVisibleItemScrollOffset = initOffset
+                            )
+                            LaunchedEffect(listState, pane.id, pane.currentUri, isSearchActive) {
+                                if (!isSearchActive) {
+                                    snapshotFlow {
+                                        listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                                    }
+                                        .distinctUntilChanged()
+                                        .collect { (idx, off) ->
+                                            if (pane.entriesLoadedForUri == pane.currentUri && visibleEntries.isNotEmpty()) {
+                                                currentOnScrollChanged(pane.currentUri, idx, off)
+                                            }
+                                        }
+                                }
+                            }
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    items = visibleEntries,
+                                    key = { it.uri }
+                                ) { node ->
+                                    val isSelected = node.uri in pane.selectedUris
+                                    val relSubdir = if (isSearchActive) {
+                                        VfsRecursiveSearch.relativeParentPath(pane.currentUri, node.uri)
+                                    } else {
+                                        null
+                                    }
+                                    FileRow(
+                                        node = node,
+                                        isSelected = isSelected,
+                                        compact = showCompactDensity,
+                                        fontScale = fontScale,
+                                        iconSizeDp = uiScale.iconSizeDp,
+                                        dateFormat = dateFormat,
+                                        relativeSubdir = relSubdir,
+                                        onClick = { onEntryClick(node) },
+                                        onLongClick = { onEntryLongClick(node) },
+                                        onRangeSelect = { onRangeSelectTo(node) },
+                                        onAction = { action -> onContextMenuAction(node, action) }
                                     )
-                                )
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                            alpha = if (showCompactDensity) 0.28f else 0.50f
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
@@ -476,13 +551,17 @@ private fun FileRow(
     fontScale: Float,
     iconSizeDp: Float,
     dateFormat: SimpleDateFormat,
+    relativeSubdir: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRangeSelect: () -> Unit,
     onAction: (String) -> Unit
 ) {
     val strings = LocalArcStrings.current
+    val density = LocalDensity.current
     var showMenu by remember { mutableStateOf(false) }
+    var pressOffset by remember { mutableStateOf(Offset.Zero) }
+    var rowHeightPx by remember { mutableIntStateOf(0) }
 
     val rowBg = if (isSelected) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -490,7 +569,31 @@ private fun FileRow(
         Color.Transparent
     }
 
-    Box {
+    val menuOffset = remember(pressOffset, rowHeightPx, density) {
+        with(density) {
+            DpOffset(
+                x = pressOffset.x.toDp(),
+                y = (pressOffset.y - rowHeightPx.toFloat()).toDp()
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowHeightPx = it.height }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                        if (down != null) {
+                            pressOffset = down.position
+                        }
+                    }
+                }
+            }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -525,6 +628,16 @@ private fun FileRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!relativeSubdir.isNullOrBlank()) {
+                    Text(
+                        text = relativeSubdir,
+                        fontSize = ((if (compact) 8f else 9.8f) * fontScale).sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -601,7 +714,11 @@ private fun FileRow(
             }
         }
 
-        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            offset = menuOffset
+        ) {
             DropdownMenuItem(text = { Text(strings.ctxSelectToggle) }, onClick = { showMenu = false; onAction("toggle") })
             DropdownMenuItem(text = { Text(strings.ctxRangeSelect) }, onClick = { showMenu = false; onRangeSelect() })
             if (node.isDirectory && (node.scheme == FileScheme.LOCAL || node.scheme == FileScheme.ROOT)) {
@@ -712,7 +829,10 @@ private fun FileThumbnailOrIcon(
         }
         return
     }
-    if (node.scheme == FileScheme.LOCAL && MimeTypeResolver.isImage(node) && node.extension != "svg") {
+    val canThumbDirectly = (node.scheme == FileScheme.LOCAL ||
+        (node.scheme == FileScheme.ROOT && runCatching { File(node.path).canRead() }.getOrDefault(false))) &&
+        MimeTypeResolver.isImage(node) && node.extension != "svg"
+    if (canThumbDirectly) {
         AsyncImage(
             model = File(node.path),
             contentDescription = node.name,

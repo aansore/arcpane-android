@@ -2,6 +2,29 @@
 
 All notable changes to ArcPane will be documented in this file.
 
+## [0.2.3] - 2026-12-29
+
+### Added
+- **Per-Extension Default Open App Rules (`DefaultOpenRule`, `DefaultOpenRulesLogic`)**: persisted via DataStore (`PreferencesRepository.defaultOpenRules`), allowing users to toggle *"Always open `.ext` files with selected app"* directly inside the redesigned **Open With** sheet and launch matching files directly on future taps. Includes fallback to Open With if a saved app is uninstalled, plus a **Default Open Apps** management dialog inside the drawer.
+- **Installed External App Discovery (`ExternalOpenBridge.queryExternalApps`)**: added minimal `<queries>` visibility for `ACTION_VIEW */*` in `AndroidManifest.xml` (no `QUERY_ALL_PACKAGES`) so Android 11+ lists matching apps with real app icons inside `OpenWithSheet`.
+- **Recursive VFS Search (`VfsRecursiveSearch`)**: BFS recursive search starting from the current pane directory across all VFS schemes with debouncing, hidden-folder skipping (unless enabled or query starts with `.`), symlink loop protection, virtual pseudo-fs skipping (`/proc`, `/sys`, `/dev`) when searching from `/`, live count badge/spinner, truncation caps, and relative parent subfolder labels on result rows.
+- Unit tests in `DefaultOpenRulesLogicTest` and `VfsRecursiveSearchTest`, plus expanded `ExplorerLogicTest` and `ArcStringsTest`.
+
+### Changed
+- **Beautified Open With Sheet (`OpenWithSheet`)**: replaced the plain alert dialog with a Midnight Steel `ModalBottomSheet` featuring a file header card, current default indicator with quick Clear button, default-handler switch, outlined glass cards for ArcPane built-in tools and installed external apps with real icons, and system-chooser MIME category pills.
+- **Beautified Recursive Search Bar**: replaced `OutlinedTextField` with a sleek Midnight Steel capsule bar (`BasicTextField`), leading cyan search icon, live scanning spinner, result count pill, clear button, and cancel button.
+- **Removed Top-Bar Single/Dual Mode Pill**: cleaned up the header beside `ArcPane` per user request.
+- **Full Root Mode Access & Cleaner Drawer**:
+  - When Root mode is enabled and granted, **both panes escalate all `local://` paths to `root://`** (including `/`, `/system`, `/vendor`, `/data`, `/proc`, `/sys`, `/apex`, `/mnt`, and `Android/data|obb`), and revert cleanly to `local://` when disabled.
+  - `RootFileSystemProvider` now parses valid `ls` stdout entries even when `ls` exits non-zero due to partial mountpoint errors, adds `ls -la` and `ls -1A` fallback tiers for virtual filesystems, silences noisy `test -d` stderr, and chunks base64 fallback writes (`32KB`) to avoid `ARG_MAX`.
+  - Removed shortcut path chips (`/`, `/system`, `/data`, `Android/data`) beneath the Root Mode toggle in `ExplorerDrawer`.
+  - Updated `ROOT` breadcrumb root segment label from `ROOT:/` to `/` next to the `ROOT` pill badge; added inline `StatFs` storage bar and readable thumbnail support in Root mode.
+- Bumped version to `0.2.3` (`versionCode` base `5`, per-ABI `51`–`54`).
+
+### Fixed
+- **Scroll Position Restoration**: returning from a subdirectory or closing a file editor/player/terminal now restores the exact previous `LazyColumn` scroll index and pixel offset via per-URI `ScrollPosition` state and `entriesLoadedForUri` guards.
+- **Finger-Positioned Context Menu**: long-pressing a file/folder in single-pane (or dual-pane) mode now opens the `DropdownMenu` at the user's touch coordinates (`DpOffset`) instead of always anchored to the left edge.
+
 ## [0.2.2] - 2026-12-26
 
 ### Added

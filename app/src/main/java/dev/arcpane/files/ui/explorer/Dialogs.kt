@@ -1,6 +1,12 @@
 package dev.arcpane.files.ui.explorer
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -8,14 +14,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -24,15 +42,19 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,18 +63,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import dev.arcpane.files.data.DefaultOpenRule
+import dev.arcpane.files.data.DefaultOpenTargetType
 import dev.arcpane.files.data.ExternalMimeCategory
+import dev.arcpane.files.data.ResolvedExternalApp
 import dev.arcpane.files.transfer.ConflictAction
 import dev.arcpane.files.transfer.ConflictDecision
 import dev.arcpane.files.transfer.ConflictRequest
 import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.vfs.FileNode
+import dev.arcpane.files.vfs.MediaKind
+import dev.arcpane.files.vfs.MimeTypeResolver
 import dev.arcpane.files.vfs.archive.ZipCompressionPreset
 import dev.arcpane.files.vfs.remote.ConnectionTestResult
 import dev.arcpane.files.vfs.remote.HostKeyPromptRequest
@@ -399,49 +434,474 @@ private fun BitCheck(label: String, checked: Boolean, onToggle: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun OpenWithDialog(
+fun OpenWithSheet(
     node: FileNode,
-    onOpenBuiltInMedia: (() -> Unit)? = null,
-    onOpenTextEditor: () -> Unit,
-    onOpenHexEditor: () -> Unit,
-    onOpenExternal: (ExternalMimeCategory) -> Unit,
+    resolvedApps: List<ResolvedExternalApp>,
+    currentDefault: DefaultOpenRule?,
+    onOpenBuiltIn: (targetType: DefaultOpenTargetType, saveAsDefault: Boolean) -> Unit,
+    onOpenExternalApp: (app: ResolvedExternalApp, saveAsDefault: Boolean) -> Unit,
+    onOpenExternalCategory: (category: ExternalMimeCategory, saveAsDefault: Boolean) -> Unit,
+    onClearDefault: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings = LocalArcStrings.current
-    val mediaKind = dev.arcpane.files.vfs.MimeTypeResolver.mediaKind(node)
+    val context = LocalContext.current
+    val mediaKind = MimeTypeResolver.mediaKind(node)
+    val ext = node.extension
+    var setAsDefault by remember(node.uri) { mutableStateOf(false) }
+
+    val (headerIcon, headerTint) = when {
+        mediaKind == MediaKind.IMAGE -> Icons.Filled.Image to Color(0xFF38BDF8)
+        mediaKind == MediaKind.VIDEO -> Icons.Filled.VideoFile to Color(0xFFF97316)
+        mediaKind == MediaKind.AUDIO -> Icons.Filled.AudioFile to Color(0xFFFB7185)
+        node.extension == "apk" -> Icons.Filled.Android to Color(0xFF34D399)
+        MimeTypeResolver.isLikelyText(node) -> Icons.Filled.Description to Color(0xFF60A5FA)
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile to MaterialTheme.colorScheme.primary
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // File header card
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(headerTint.copy(alpha = 0.16f))
+                        .border(0.9.dp, headerTint.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                ) {
+                    Icon(headerIcon, contentDescription = null, tint = headerTint, modifier = Modifier.size(24.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = node.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = strings.openWithSheetSubtitle(
+                            ExplorerLogic.formatSize(node.size),
+                            node.mimeType
+                        ),
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Current default rule pill
+            if (currentDefault != null && ext.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.openWithCurrentDefault(
+                                currentDefault.appLabel ?: currentDefault.targetType.name
+                            ),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = strings.openWithClearDefault,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onClearDefault)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            // "Always open .ext files with selected app" toggle
+            if (ext.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { setAsDefault = !setAsDefault }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.openWithSetDefault(ext),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = setAsDefault,
+                            onCheckedChange = { setAsDefault = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Built-in Tools section
+            Text(
+                text = strings.openWithBuiltInSection,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (mediaKind != null) {
+                    val (mediaLabel, mediaIcon, mediaTint) = when (mediaKind) {
+                        MediaKind.IMAGE -> Triple(strings.builtInImageViewer, Icons.Filled.Image, Color(0xFF38BDF8))
+                        MediaKind.VIDEO -> Triple(strings.builtInVideoPlayer, Icons.Filled.VideoFile, Color(0xFFF97316))
+                        MediaKind.AUDIO -> Triple(strings.builtInAudioPlayer, Icons.Filled.AudioFile, Color(0xFFFB7185))
+                    }
+                    OpenWithTargetCard(
+                        icon = mediaIcon,
+                        tint = mediaTint,
+                        title = mediaLabel,
+                        subtitle = "ArcPane",
+                        isDefault = currentDefault?.targetType == DefaultOpenTargetType.BUILT_IN_MEDIA,
+                        defaultBadge = strings.openWithDefaultBadge,
+                        onClick = { onOpenBuiltIn(DefaultOpenTargetType.BUILT_IN_MEDIA, setAsDefault) }
+                    )
+                }
+                OpenWithTargetCard(
+                    icon = Icons.Filled.Code,
+                    tint = Color(0xFF2DD4BF),
+                    title = strings.builtInTextEditor,
+                    subtitle = "ArcPane",
+                    isDefault = currentDefault?.targetType == DefaultOpenTargetType.BUILT_IN_TEXT,
+                    defaultBadge = strings.openWithDefaultBadge,
+                    onClick = { onOpenBuiltIn(DefaultOpenTargetType.BUILT_IN_TEXT, setAsDefault) }
+                )
+                OpenWithTargetCard(
+                    icon = Icons.Filled.DataObject,
+                    tint = Color(0xFF818CF8),
+                    title = strings.builtInHexEditor,
+                    subtitle = "ArcPane",
+                    isDefault = currentDefault?.targetType == DefaultOpenTargetType.BUILT_IN_HEX,
+                    defaultBadge = strings.openWithDefaultBadge,
+                    onClick = { onOpenBuiltIn(DefaultOpenTargetType.BUILT_IN_HEX, setAsDefault) }
+                )
+            }
+
+            // Installed External Apps section
+            Text(
+                text = strings.openWithInstalledAppsSection,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (resolvedApps.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = strings.openWithNoAppsFound,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    resolvedApps.forEach { app ->
+                        val appIconBitmap = remember(app.packageName) {
+                            runCatching {
+                                context.packageManager.getApplicationIcon(app.packageName)
+                                    .toBitmap(96, 96)
+                                    .asImageBitmap()
+                            }.getOrNull()
+                        }
+                        val isAppDefault = currentDefault?.targetType == DefaultOpenTargetType.EXTERNAL_APP &&
+                            currentDefault.packageName == app.packageName &&
+                            (currentDefault.activityName == null || currentDefault.activityName == app.activityName)
+                        OpenWithTargetCard(
+                            iconBitmap = appIconBitmap,
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            title = app.label,
+                            subtitle = app.packageName,
+                            isDefault = isAppDefault,
+                            defaultBadge = strings.openWithDefaultBadge,
+                            onClick = { onOpenExternalApp(app, setAsDefault) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            // Open via System Chooser by MIME category
+            Text(
+                text = strings.openWithByTypeSection,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ExternalMimeCategory.entries.forEach { cat ->
+                    val isCatDefault = currentDefault?.targetType == DefaultOpenTargetType.EXTERNAL_CATEGORY &&
+                        currentDefault.mimeCategory == cat
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isCatDefault) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            0.9.dp,
+                            if (isCatDefault) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onOpenExternalCategory(cat, setAsDefault) }
+                    ) {
+                        Text(
+                            text = strings.externalCategoryLabel(cat),
+                            fontSize = 11.sp,
+                            fontWeight = if (isCatDefault) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isCatDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun OpenWithTargetCard(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    isDefault: Boolean,
+    defaultBadge: String,
+    onClick: () -> Unit,
+    iconBitmap: ImageBitmap? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isDefault) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            0.9.dp,
+            if (isDefault) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = title,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(tint.copy(alpha = 0.15f))
+                ) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isDefault) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = defaultBadge,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DefaultOpenRulesDialog(
+    rules: Map<String, DefaultOpenRule>,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalArcStrings.current
+    val sorted = remember(rules) { rules.values.sortedBy { it.extension } }
     AlertDialog(
         shape = DialogShape,
         onDismissRequest = onDismiss,
-        title = { Text(strings.openWithTitle(node.name)) },
+        title = { Text(strings.defaultHandlersTitle) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (onOpenBuiltInMedia != null && mediaKind != null) {
-                    val mediaLabel = when (mediaKind) {
-                        dev.arcpane.files.vfs.MediaKind.IMAGE -> strings.builtInImageViewer
-                        dev.arcpane.files.vfs.MediaKind.VIDEO -> strings.builtInVideoPlayer
-                        dev.arcpane.files.vfs.MediaKind.AUDIO -> strings.builtInAudioPlayer
-                    }
-                    TextButton(onClick = onOpenBuiltInMedia, modifier = Modifier.fillMaxWidth()) {
-                        Text(mediaLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                TextButton(onClick = onOpenTextEditor, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings.builtInTextEditor, modifier = Modifier.fillMaxWidth())
-                }
-                TextButton(onClick = onOpenHexEditor, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings.builtInHexEditor, modifier = Modifier.fillMaxWidth())
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(strings.externalApp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                ExternalMimeCategory.entries.forEach { cat ->
-                    TextButton(onClick = { onOpenExternal(cat) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(strings.externalCategoryLabel(cat), modifier = Modifier.fillMaxWidth())
+            if (sorted.isEmpty()) {
+                Text(strings.defaultHandlersEmpty, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    sorted.forEach { rule ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = ".${rule.extension}",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rule.appLabel ?: rule.targetType.name,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    rule.packageName?.let { pkg ->
+                                        Text(
+                                            text = pkg,
+                                            fontSize = 9.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onRemove(rule.extension) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = strings.remove, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
+            if (sorted.isNotEmpty()) {
+                TextButton(onClick = onClearAll) {
+                    Text(strings.clearAll, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) { Text(strings.close) }
         }
     )

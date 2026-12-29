@@ -63,5 +63,12 @@ class ExplorerLogicTest {
         val archiveUri = VfsUri.archive(VfsUri.local("/sdcard/mod.zip"), "/res/drawable")
         val crumbs = ExplorerLogic.buildBreadcrumbs(archiveUri)
         assertEquals(listOf("mod.zip", "res", "drawable"), crumbs.map { it.label })
+
+        val rootCrumbs = ExplorerLogic.buildBreadcrumbs(VfsUri.root("/system/etc"))
+        assertEquals(listOf("/", "system", "etc"), rootCrumbs.map { it.label })
+
+        val defaultScroll = ScrollPosition()
+        assertEquals(0, defaultScroll.index)
+        assertEquals(0, defaultScroll.offset)
     }
 }

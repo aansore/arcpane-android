@@ -76,5 +76,15 @@ class ArcStringsTest {
         assertTrue(en.builtInImageViewer.isNotBlank() && zh.builtInImageViewer.isNotBlank())
         assertTrue(en.builtInVideoPlayer.isNotBlank() && zh.builtInVideoPlayer.isNotBlank())
         assertTrue(en.builtInAudioPlayer.isNotBlank() && zh.builtInAudioPlayer.isNotBlank())
+
+        // v0.2.3 strings
+        assertEquals("25+", en.searchResultCount(25, true))
+        assertEquals("12", zh.searchResultCount(12, false))
+        assertTrue(en.searchingSubdirs.isNotBlank() && zh.searchingSubdirs.isNotBlank())
+        assertTrue(en.openWithSetDefault("pdf").contains(".pdf"))
+        assertTrue(zh.openWithSetDefault("pdf").contains(".pdf"))
+        assertTrue(en.rootGranted.contains("full"))
+        assertTrue(zh.rootGranted.contains("全部"))
+        assertTrue(en.defaultHandlersTitle.isNotBlank() && zh.defaultHandlersTitle.isNotBlank())
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,7 +57,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -72,13 +75,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.arcpane.files.data.DefaultOpenRulesLogic
 import dev.arcpane.files.ui.components.TransferProgressSheet
 import dev.arcpane.files.ui.i18n.LocalArcStrings
 import dev.arcpane.files.ui.theme.LocalArcPaneUiScale
@@ -117,6 +125,7 @@ fun ExplorerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showSearch by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showCreateFileMode by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<FileNode?>(null) }
@@ -124,6 +133,7 @@ fun ExplorerScreen(
     var showCompressDialog by remember { mutableStateOf(false) }
     var showRemoteDialog by remember { mutableStateOf(false) }
     var showKnownHostsDialog by remember { mutableStateOf(false) }
+    var showDefaultHandlersDialog by remember { mutableStateOf(false) }
     var editingConnection by remember { mutableStateOf<RemoteConnection?>(null) }
 
     val activePane = state.activePaneState
@@ -137,11 +147,21 @@ fun ExplorerScreen(
         viewModel.clearMessage()
     }
 
-    BackHandler(enabled = drawerState.isOpen || activePane.isSelectionMode || activePane.backStack.isNotEmpty() || VfsUri.parent(activePane.currentUri) != null) {
-        if (drawerState.isOpen) {
-            scope.launch { drawerState.close() }
-        } else {
-            viewModel.navigateBack(state.activePane)
+    BackHandler(
+        enabled = drawerState.isOpen ||
+            showSearch ||
+            activePane.searchQuery.isNotEmpty() ||
+            activePane.isSelectionMode ||
+            activePane.backStack.isNotEmpty() ||
+            VfsUri.parent(activePane.currentUri) != null
+    ) {
+        when {
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            showSearch || activePane.searchQuery.isNotEmpty() -> {
+                viewModel.updateSearch(state.activePane, "")
+                showSearch = false
+            }
+            else -> viewModel.navigateBack(state.activePane)
         }
     }
 
@@ -155,6 +175,7 @@ fun ExplorerScreen(
                     rootStatus = state.rootStatus,
                     connections = state.connections,
                     knownHostsCount = state.knownHosts.size,
+                    defaultOpenRulesCount = state.preferences.defaultOpenRules.size,
                     onNavigate = { viewModel.navigateTo(state.activePane, it) },
                     onOpenTerminal = { startRoot ->
                         onOpenTerminal(viewModel.activeLocalDirForTerminal(), startRoot, false)
@@ -185,6 +206,7 @@ fun ExplorerScreen(
                     onDeleteConnection = { viewModel.deleteRemoteConnection(it) },
                     onConnectRemote = { viewModel.mountRemoteInActivePane(it) },
                     onOpenKnownHosts = { showKnownHostsDialog = true },
+                    onOpenDefaultHandlers = { showDefaultHandlersDialog = true },
                     onClearCache = { viewModel.clearExternalCache() },
                     onCloseDrawer = { scope.launch { drawerState.close() } }
                 )
@@ -216,34 +238,16 @@ fun ExplorerScreen(
                                         modifier = Modifier.size((21f * iconScale).coerceIn(17f, 26f).dp)
                                     )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Text(
+                                    text = "ArcPane",
+                                    fontSize = (17f * uiScale.fontScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.2).sp,
+                                    maxLines = 1,
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "ArcPane",
-                                        fontSize = (17f * uiScale.fontScale).sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = (-0.2).sp,
-                                        maxLines = 1
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                                    ) {
-                                        Text(
-                                            text = if (isDualPane) strings.modeDual else strings.modeSingle,
-                                            fontSize = (10f * uiScale.fontScale).sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.5.dp)
-                                        )
-                                    }
-                                }
+                                )
                                 if (openEditorTabsCount > 0) {
                                     IconButton(
                                         onClick = onOpenEditorTabs,
@@ -272,10 +276,20 @@ fun ExplorerScreen(
                                     Icon(Icons.Filled.Terminal, contentDescription = strings.terminal, modifier = Modifier.size(topBarIconSize))
                                 }
                                 IconButton(
-                                    onClick = { showSearch = !showSearch },
+                                    onClick = {
+                                        if (showSearch) {
+                                            viewModel.updateSearch(state.activePane, "")
+                                        }
+                                        showSearch = !showSearch
+                                    },
                                     modifier = Modifier.size(topBarBtnSize)
                                 ) {
-                                    Icon(Icons.Filled.Search, contentDescription = strings.search, modifier = Modifier.size(topBarIconSize))
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = strings.search,
+                                        tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(topBarIconSize)
+                                    )
                                 }
                                 IconButton(
                                     onClick = { viewModel.toggleDualPane() },
@@ -381,59 +395,165 @@ fun ExplorerScreen(
                         }
                     }
 
+                    // Beautified Midnight Steel Capsule Recursive Search Bar
                     AnimatedVisibility(visible = showSearch) {
+                        val borderTint = if (searchFocused || activePane.searchQuery.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, borderTint),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .height(42.dp)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = activePane.searchQuery,
-                                    onValueChange = { viewModel.updateSearch(state.activePane, it) },
-                                    placeholder = { Text(strings.filterPlaceholder) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                IconButton(
-                                    onClick = {
-                                        viewModel.updateSearch(state.activePane, "")
-                                        showSearch = false
-                                    },
-                                    modifier = Modifier.size(34.dp)
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = strings.closeSearch, modifier = Modifier.size(18.dp))
+                                    if (activePane.searchQuery.isEmpty()) {
+                                        Text(
+                                            text = strings.filterPlaceholder,
+                                            fontSize = (12.5f * uiScale.fontScale).sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = activePane.searchQuery,
+                                        onValueChange = { viewModel.updateSearch(state.activePane, it) },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = (12.5f * uiScale.fontScale).sp
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { searchFocused = it.isFocused }
+                                    )
                                 }
+                                if (activePane.searchQuery.isNotBlank()) {
+                                    if (activePane.isSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = strings.searchResultCount(activePane.searchResults.size, activePane.searchTruncated),
+                                            fontSize = (9.5f * uiScale.fontScale).sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.updateSearch(state.activePane, "") },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = strings.clearSearch,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                }
+                                Text(
+                                    text = strings.cancel,
+                                    fontSize = (11.5f * uiScale.fontScale).sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            viewModel.updateSearch(state.activePane, "")
+                                            showSearch = false
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                )
                             }
                         }
                     }
 
-                    val leftVisible = remember(state.leftPane, state.preferences.showHiddenFiles) {
-                        ExplorerLogic.filterAndSort(
-                            state.leftPane.entries,
-                            state.preferences.showHiddenFiles,
-                            state.leftPane.searchQuery,
-                            state.leftPane.sortField,
-                            state.leftPane.sortAscending
-                        )
+                    val leftVisible = remember(
+                        state.leftPane.entries,
+                        state.leftPane.searchQuery,
+                        state.leftPane.searchResults,
+                        state.leftPane.sortField,
+                        state.leftPane.sortAscending,
+                        state.preferences.showHiddenFiles
+                    ) {
+                        if (state.leftPane.searchQuery.isNotBlank()) {
+                            ExplorerLogic.filterAndSort(
+                                state.leftPane.searchResults,
+                                showHidden = true,
+                                query = "",
+                                sortField = state.leftPane.sortField,
+                                ascending = state.leftPane.sortAscending
+                            )
+                        } else {
+                            ExplorerLogic.filterAndSort(
+                                state.leftPane.entries,
+                                state.preferences.showHiddenFiles,
+                                query = "",
+                                sortField = state.leftPane.sortField,
+                                ascending = state.leftPane.sortAscending
+                            )
+                        }
                     }
-                    val rightVisible = remember(state.rightPane, state.preferences.showHiddenFiles) {
-                        ExplorerLogic.filterAndSort(
-                            state.rightPane.entries,
-                            state.preferences.showHiddenFiles,
-                            state.rightPane.searchQuery,
-                            state.rightPane.sortField,
-                            state.rightPane.sortAscending
-                        )
+                    val rightVisible = remember(
+                        state.rightPane.entries,
+                        state.rightPane.searchQuery,
+                        state.rightPane.searchResults,
+                        state.rightPane.sortField,
+                        state.rightPane.sortAscending,
+                        state.preferences.showHiddenFiles
+                    ) {
+                        if (state.rightPane.searchQuery.isNotBlank()) {
+                            ExplorerLogic.filterAndSort(
+                                state.rightPane.searchResults,
+                                showHidden = true,
+                                query = "",
+                                sortField = state.rightPane.sortField,
+                                ascending = state.rightPane.sortAscending
+                            )
+                        } else {
+                            ExplorerLogic.filterAndSort(
+                                state.rightPane.entries,
+                                state.preferences.showHiddenFiles,
+                                query = "",
+                                sortField = state.rightPane.sortField,
+                                ascending = state.rightPane.sortAscending
+                            )
+                        }
                     }
 
                     val handleContextAction: (PaneId, FileNode, String) -> Unit = { paneId, node, action ->
@@ -494,6 +614,7 @@ fun ExplorerScreen(
                                 onRefresh = { viewModel.refreshPane(PaneId.LEFT) },
                                 onSortChange = { f, asc -> viewModel.setSort(PaneId.LEFT, f, asc) },
                                 onRangeSelectTo = { viewModel.rangeSelectTo(PaneId.LEFT, it.uri) },
+                                onScrollPositionChanged = { uri, idx, off -> viewModel.saveScrollPosition(PaneId.LEFT, uri, idx, off) },
                                 onContextMenuAction = { node, action -> handleContextAction(PaneId.LEFT, node, action) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -510,6 +631,7 @@ fun ExplorerScreen(
                                 onRefresh = { viewModel.refreshPane(PaneId.RIGHT) },
                                 onSortChange = { f, asc -> viewModel.setSort(PaneId.RIGHT, f, asc) },
                                 onRangeSelectTo = { viewModel.rangeSelectTo(PaneId.RIGHT, it.uri) },
+                                onScrollPositionChanged = { uri, idx, off -> viewModel.saveScrollPosition(PaneId.RIGHT, uri, idx, off) },
                                 onContextMenuAction = { node, action -> handleContextAction(PaneId.RIGHT, node, action) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -530,6 +652,7 @@ fun ExplorerScreen(
                             onRefresh = { viewModel.refreshPane(pane.id) },
                             onSortChange = { f, asc -> viewModel.setSort(pane.id, f, asc) },
                             onRangeSelectTo = { viewModel.rangeSelectTo(pane.id, it.uri) },
+                            onScrollPositionChanged = { uri, idx, off -> viewModel.saveScrollPosition(pane.id, uri, idx, off) },
                             onContextMenuAction = { node, action -> handleContextAction(pane.id, node, action) },
                             modifier = Modifier
                                 .weight(1f)
@@ -644,22 +767,50 @@ fun ExplorerScreen(
     }
 
     state.openWithNode?.let { node ->
-        OpenWithDialog(
+        OpenWithSheet(
             node = node,
-            onOpenBuiltInMedia = {
-                viewModel.dismissOpenWith()
-                viewModel.openNodeInBuiltInMedia(state.activePane, node, onOpenMedia)
+            resolvedApps = state.openWithResolvedApps,
+            currentDefault = DefaultOpenRulesLogic.findRule(state.preferences.defaultOpenRules, node.extension),
+            onOpenBuiltIn = { targetType, saveAsDefault ->
+                viewModel.openWithBuiltInChoice(
+                    paneId = state.activePane,
+                    node = node,
+                    targetType = targetType,
+                    saveAsDefault = saveAsDefault,
+                    onOpenTextEditor = onOpenTextEditor,
+                    onOpenHexEditor = onOpenHexEditor,
+                    onOpenMedia = onOpenMedia
+                )
             },
-            onOpenTextEditor = {
-                viewModel.dismissOpenWith()
-                onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+            onOpenExternalApp = { app, saveAsDefault ->
+                viewModel.openExternalDirect(
+                    node = node,
+                    targetPackage = app.packageName,
+                    targetActivity = app.activityName,
+                    appLabel = app.label,
+                    saveAsDefault = saveAsDefault,
+                    useChooser = false
+                )
             },
-            onOpenHexEditor = {
-                viewModel.dismissOpenWith()
-                onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+            onOpenExternalCategory = { cat, saveAsDefault ->
+                viewModel.openExternalDirect(
+                    node = node,
+                    category = cat,
+                    saveAsDefault = saveAsDefault,
+                    useChooser = true
+                )
             },
-            onOpenExternal = { cat -> viewModel.openExternal(node, cat) },
+            onClearDefault = { viewModel.clearDefaultOpenRule(node.extension) },
             onDismiss = { viewModel.dismissOpenWith() }
+        )
+    }
+
+    if (showDefaultHandlersDialog) {
+        DefaultOpenRulesDialog(
+            rules = state.preferences.defaultOpenRules,
+            onRemove = { viewModel.clearDefaultOpenRule(it) },
+            onClearAll = { viewModel.clearAllDefaultOpenRules() },
+            onDismiss = { showDefaultHandlersDialog = false }
         )
     }
 

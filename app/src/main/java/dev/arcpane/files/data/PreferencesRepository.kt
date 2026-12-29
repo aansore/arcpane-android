@@ -57,7 +57,8 @@ data class AppPreferences(
     val editorFontSizeSp: Float = 12f,
     val editorWordWrap: Boolean = false,
     val uiFontScale: Float = DEFAULT_UI_FONT_SCALE,
-    val uiIconSizeDp: Float = DEFAULT_UI_ICON_SIZE_DP
+    val uiIconSizeDp: Float = DEFAULT_UI_ICON_SIZE_DP,
+    val defaultOpenRules: Map<String, DefaultOpenRule> = emptyMap()
 ) {
     companion object {
         const val DEFAULT_UI_FONT_SCALE = 0.90f
@@ -91,6 +92,7 @@ class PreferencesRepository(private val context: Context) {
         val EDITOR_WORD_WRAP = booleanPreferencesKey("editor_word_wrap")
         val UI_FONT_SCALE = floatPreferencesKey("ui_font_scale")
         val UI_ICON_SIZE_DP = floatPreferencesKey("ui_icon_size_dp")
+        val DEFAULT_OPEN_RULES = stringPreferencesKey("default_open_rules_json")
     }
 
     val preferences: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -99,6 +101,12 @@ class PreferencesRepository(private val context: Context) {
             runCatching { json.decodeFromString<List<BookmarkEntry>>(rawBookmarks) }.getOrDefault(emptyList())
         } else {
             emptyList()
+        }
+        val rawDefaultRules = prefs[Keys.DEFAULT_OPEN_RULES]
+        val parsedDefaultRules = if (!rawDefaultRules.isNullOrBlank()) {
+            runCatching { json.decodeFromString<Map<String, DefaultOpenRule>>(rawDefaultRules) }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
         }
         AppPreferences(
             isDualPane = prefs[Keys.DUAL_PANE] ?: true,
@@ -119,7 +127,8 @@ class PreferencesRepository(private val context: Context) {
             uiFontScale = (prefs[Keys.UI_FONT_SCALE] ?: AppPreferences.DEFAULT_UI_FONT_SCALE)
                 .coerceIn(AppPreferences.MIN_UI_FONT_SCALE, AppPreferences.MAX_UI_FONT_SCALE),
             uiIconSizeDp = (prefs[Keys.UI_ICON_SIZE_DP] ?: AppPreferences.DEFAULT_UI_ICON_SIZE_DP)
-                .coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
+                .coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP),
+            defaultOpenRules = parsedDefaultRules
         )
     }
 
@@ -182,6 +191,34 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setUiIconSizeDp(sizeDp: Float) {
         context.dataStore.edit {
             it[Keys.UI_ICON_SIZE_DP] = sizeDp.coerceIn(AppPreferences.MIN_UI_ICON_SIZE_DP, AppPreferences.MAX_UI_ICON_SIZE_DP)
+        }
+    }
+
+    suspend fun setDefaultOpenRule(rule: DefaultOpenRule) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.DEFAULT_OPEN_RULES]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { json.decodeFromString<Map<String, DefaultOpenRule>>(it) }.getOrNull() }
+                ?: emptyMap()
+            val updated = DefaultOpenRulesLogic.withRule(current, rule)
+            prefs[Keys.DEFAULT_OPEN_RULES] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeDefaultOpenRule(extension: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.DEFAULT_OPEN_RULES]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { json.decodeFromString<Map<String, DefaultOpenRule>>(it) }.getOrNull() }
+                ?: emptyMap()
+            val updated = DefaultOpenRulesLogic.withoutExtension(current, extension)
+            prefs[Keys.DEFAULT_OPEN_RULES] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearAllDefaultOpenRules() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.DEFAULT_OPEN_RULES)
         }
     }
 }

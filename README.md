@@ -12,14 +12,16 @@ A modern, high-performance **native Android dual-pane file manager** built with 
 ## 核心特性 / Features
 
 - **Midnight Steel 深邃玻璃态 UI & 双语紧凑双栏 / Midnight Steel UI & Bilingual Dual-Pane**  
-  采用 `#0D1119` 深邃蓝灰画布、青绿渐变存储进度条、描边胶囊徽章、圆角悬浮玻璃底栏（`新建` 青色发光胶囊）与独立卡片式侧边抽屉；默认跟随系统语言并支持即时切换 **跟随系统 / 中文 / English**；MT 风格并排双栏与单栏一键切换，**触摸任意栏位即刻激活**；内置字体（`75%–125%`）与图标大小（`16dp–42dp`）微调及实时预览；深色 / 纯黑 OLED / 浅色三套调色板与动态取色。
+  采用 `#0D1119` 深邃蓝灰画布、青绿渐变存储进度条、描边胶囊徽章、圆角悬浮玻璃底栏（`新建` 青色发光胶囊）与独立卡片式侧边抽屉；精简无冗余顶栏；支持 **进入子目录/打开文件返回时精准恢复原滚动位置** 与 **跟随手指按压位置弹出长按菜单**；内置胶囊式 **当前目录递归搜索**（BFS + 相对路径提示 + 数量徽章）；默认跟随系统语言并支持即时切换 **跟随系统 / 中文 / English**；触摸任意栏位即刻激活双栏；支持字体（`75%–125%`）与图标大小（`16dp–42dp`）微调。
+- **美化打开方式 & 默认应用记忆 / Beautified Open With & Default App Rules**  
+  基于 `ModalBottomSheet` 的玻璃态打开方式面板，通过 `<queries>` 自动发现已安装应用并展示真实应用图标；支持勾选“**以后点击 `.ext` 文件默认使用此方式打开**”（同时支持内置工具与外部应用），并可在侧边抽屉管理/清除已保存规则。
 - **内置多格式图片 / 视频 / 音频播放器 / Built-In Multi-Format Media Players**  
   全 VFS 源（Local / Root / Archive / FTP / SMB / SFTP）点击媒体文件**默认使用内置播放器打开**并自动挂载同目录播放列表：
   - **图片查看器**：Coil + `coil-gif` / `coil-svg` / `ImageDecoder`，支持 `PNG/JPG/GIF/WEBP/BMP/SVG/HEIC/AVIF/TIFF/DNG`、左右翻页、双指缩放/双击放大、90° 旋转与信息面板。
   - **视频播放器**：轻量 `media3-exoplayer` + `TextureView`，支持 `MP4/MKV/WEBM/AVI/MOV/3GP/TS/FLV/WMV/MPEG/OGV/RMVB/VOB`，**默认长按 `2.0x` 倍速播放**（可选 `1.5x–3.0x`，松开即恢复）、双击快退/播放/快进、滑动调节进度/亮度/音量、比例切换、锁定与横竖屏切换。
   - **音频播放器**：支持 `MP3/WAV/FLAC/OGG/OPUS/M4A/AAC/AMR/WMA/AIFF/APE/MIDI/AC3/MKA`，内嵌封面与 ID3 解析、列表/单曲/随机模式、倍速调节与播放列表弹窗。
-- **本地与 Root 文件管理（支持 `Android/data`） / Local & Root Management**  
-  适配 Android 11+ `MANAGE_EXTERNAL_STORAGE`；集成 `libsu`（兼容 Magisk / KernelSU / APatch），自动将 `/storage/emulated/<uid>/Android/(data|obb)` 与 `/sdcard/Android/(data|obb)` 解析至 `/data/media/<uid>/...`，采用兼容 toybox 的多级 `ls -lan` + `FileSystemManager` 列表与读写回退策略，支持真实 Unix 权限与软链接、`chmod` 八进制面板及只读分区提示。
+- **本地与 Root 全系统目录管理 / Local & Full-System Root Management**  
+  适配 Android 11+ `MANAGE_EXTERNAL_STORAGE`；集成 `libsu`（兼容 Magisk / KernelSU / APatch）。开启 Root 模式后双栏**全局升级为 Root 访问**（涵盖 `/`、`/system`、`/vendor`、`/data`、`/proc`、`/sys`、`/apex`、`/mnt` 及 `Android/data|obb`）；容忍部分挂载点非零退出码并配备 `ls -lan`/`ls -la`/`FileSystemManager`/`ls -1A` 多级回退与分块 Base64 写入，支持真实 Unix 权限与软链接、`chmod` 八进制面板及只读分区提示。
 - **Termux 风格原生 PTY 交互式终端 / Termux-Inspired Native PTY Terminal**  
   基于纯 C JNI (`libarcpane_pty.so`，支持 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 与 Android 15 16KB 页对齐) 的真实伪终端；纯黑 OLED 画布、**块状/下划线/竖线可选闪烁光标**（输入时常亮、块状模式下反色渲染字符、非活跃态空心框指示）、双指捏合缩放字号、垂直滑动回看与悬浮回到底部胶囊、一键粘贴图标，以及 **Termux 经典 2×7 扩展按键栏**（`ESC / - HOME ↑ END PGUP` + `TAB CTRL ALT ← ↓ → PGDN`，长按 `CTRL` 直发 `Ctrl+C`）。
 - **压缩包虚拟浏览与操作 / Archive Virtual Browsing**  
@@ -83,7 +85,7 @@ flowchart TD
 本项目使用 **GitHub Actions (Node 24 原生 Actions)** 作为唯一编译器（含预装 NDK + CMake 编译 `libarcpane_pty.so`）与打包签名环境（无本地 Android SDK 依赖，无二进制 `gradle-wrapper.jar`）：
 
 - **CI (`.github/workflows/ci.yml`)**：推送至 `main` 时自动使用 Temurin JDK 17、Gradle `8.11.1` 与 runner NDK/CMake 执行 `testDebugUnitTest lintDebug assembleDebug` 并上传分架构 Debug APK (`arcpane-debug-apks`)、单测与 Lint 报告。
-- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.2`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，开启 R8 full mode 与资源优化，按架构编译并签名发布 4 个独立 APK（`ArcPane-<tag>-arm64-v8a-release.apk`、`armeabi-v7a`、`x86`、`x86_64`）与 `SHA256SUMS.txt`（主流手机请选择 `arm64-v8a`）。
+- **Release (`.github/workflows/release.yml`)**：推送 `v*` 标签（如 `v0.2.3`）时，从仓库 Actions Secrets 解码 PKCS12 签名证书，开启 R8 full mode 与资源优化，按架构编译并签名发布 4 个独立 APK（`ArcPane-<tag>-arm64-v8a-release.apk`、`armeabi-v7a`、`x86`、`x86_64`）与 `SHA256SUMS.txt`（主流手机请选择 `arm64-v8a`）。
 
 已升级至 Node 24 原生 Actions：`actions/checkout@v6`、`actions/setup-java@v5`、`gradle/actions/setup-gradle@v6`、`actions/upload-artifact@v7`、`softprops/action-gh-release@v3`。
 

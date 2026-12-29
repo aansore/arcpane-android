@@ -17,9 +17,9 @@ import java.io.OutputStream
 import java.util.Base64
 
 /**
- * Root-privileged FileSystemProvider supporting Android 11–15 Android/data & Android/obb
- * by transparently resolving restricted FUSE paths to /data/media/<userId>/... via root shell
- * and falling back gracefully across `ls -lan --full-time`, `ls -lan`, and libsu FileSystemManager.
+ * Root-privileged FileSystemProvider supporting all system directories (/, /system, /vendor, /data,
+ * /proc, /sys, /apex, /mnt, etc.) plus Android 11–15 Android/data & Android/obb via /data/media/<userId>/.
+ * Parses stdout even when `ls` exits non-zero on partial mountpoint errors, and chunks shell fallback writes.
  */
 class RootFileSystemProvider(
     private val rootShell: RootShellManager
@@ -54,48 +54,112 @@ class RootFileSystemProvider(
         val effPath = resolveEffectivePath(vfsPath)
         val dirArg = if (effPath == "/") "/" else "${effPath.trimEnd('/')}/"
         val qDir = UnixStatParser.shellQuote(dirArg)
+        val qEff = UnixStatParser.shellQuote(effPath)
 
-        // Tier 1: toybox/coreutils ls -lan --full-time (trailing slash dereferences symlinked roots)
+        // Tier 1: toybox/coreutils ls -lan --full-time (ignore exit code if valid lines were produced,
+        // because /, /mnt, /proc, /sys, /apex often return exit code 1 for one unreadable mountpoint)
         val fullTimeRes = rootShell.exec("ls -lan --full-time $qDir 2>/dev/null")
-        val fullTimeParsed = if (fullTimeRes.isSuccess) {
-            fullTimeRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
-        } else emptyList()
+        val fullTimeParsed = fullTimeRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
 
         val rawMetas = when {
-            fullTimeRes.isSuccess && (fullTimeParsed.isNotEmpty() || fullTimeRes.out.none { it.startsWith("-") || it.startsWith("d") || it.startsWith("l") }) -> {
-                fullTimeParsed
-            }
+            fullTimeParsed.isNotEmpty() -> fullTimeParsed
             else -> {
                 // Tier 2: universal ls -lan fallback
-                val lsRes = rootShell.exec("ls -lan $qDir")
-                if (lsRes.isSuccess) {
-                    lsRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
+                val lsLanRes = rootShell.exec("ls -lan $qDir 2>/dev/null")
+                val lsLanParsed = lsLanRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
+                if (lsLanParsed.isNotEmpty()) {
+                    lsLanParsed
                 } else {
-                    // Tier 3: libsu FileSystemManager fallback
-                    val fsFallback = runCatching {
-                        val fs = rootShell.ensureFileSystemManager()
-                        val extDir = fs.getFile(effPath)
-                        val children = extDir.listFiles() ?: return@runCatching null
-                        children.map { f ->
-                            val isDir = f.isDirectory
-                            val childPath = VfsUri.joinPath(vfsPath, f.name)
-                            FileNode(
-                                uri = VfsUri.root(childPath),
-                                path = childPath,
-                                name = f.name,
-                                isDirectory = isDir,
-                                size = if (isDir) 0L else f.length(),
-                                lastModified = f.lastModified(),
-                                mimeType = MimeTypeResolver.resolve(f.name, isDir),
-                                scheme = FileScheme.ROOT,
-                                isReadOnly = false
-                            )
-                        }
-                    }.getOrNull()
-                    if (fsFallback != null) return@withContext fsFallback
+                    // Tier 2.5: minimal busybox ls -la fallback (no -n flag)
+                    val lsLaRes = rootShell.exec("ls -la $qDir 2>/dev/null")
+                    val lsLaParsed = lsLaRes.out.mapNotNull { UnixStatParser.parseLsLine(it) }
+                    if (lsLaParsed.isNotEmpty()) {
+                        lsLaParsed
+                    } else {
+                        // All ls tiers returned empty: verify whether this is actually a directory
+                        val isRealDir = rootShell.exec("test -d $qEff 2>/dev/null").isSuccess
+                        if (isRealDir) {
+                            // Tier 3: libsu FileSystemManager fallback
+                            val fsFallback = runCatching {
+                                val fs = rootShell.ensureFileSystemManager()
+                                val extDir = fs.getFile(effPath)
+                                val children = extDir.listFiles() ?: return@runCatching null
+                                children.map { f ->
+                                    val isDir = f.isDirectory
+                                    val childPath = VfsUri.joinPath(vfsPath, f.name)
+                                    FileNode(
+                                        uri = VfsUri.root(childPath),
+                                        path = childPath,
+                                        name = f.name,
+                                        isDirectory = isDir,
+                                        size = if (isDir) 0L else f.length(),
+                                        lastModified = f.lastModified(),
+                                        mimeType = MimeTypeResolver.resolve(f.name, isDir),
+                                        scheme = FileScheme.ROOT,
+                                        isReadOnly = false
+                                    )
+                                }
+                            }.getOrNull()
+                            if (!fsFallback.isNullOrEmpty()) return@withContext fsFallback
 
-                    val err = lsRes.err.joinToString("\n").ifBlank { lsRes.out.joinToString("\n") }
-                    throw IOException(friendlyError("list $vfsPath", err))
+                            // Tier 4: ls -1A fallback for virtual filesystems like /proc or /sys
+                            val simpleNames = rootShell.exec("ls -1A $qDir 2>/dev/null").out
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() && it != "." && it != ".." }
+                            if (simpleNames.isNotEmpty()) {
+                                val dirNames = rootShell.exec(
+                                    simpleNames.joinToString("; ") { name ->
+                                        val childEff = UnixStatParser.shellQuote(VfsUri.joinPath(effPath, name))
+                                        "test -d $childEff 2>/dev/null && echo ${UnixStatParser.shellQuote(name)}"
+                                    }
+                                ).out.map { it.trim() }.toSet()
+                                return@withContext simpleNames.map { name ->
+                                    val childPath = VfsUri.joinPath(vfsPath, name)
+                                    val isDir = name in dirNames
+                                    FileNode(
+                                        uri = VfsUri.root(childPath),
+                                        path = childPath,
+                                        name = name,
+                                        isDirectory = isDir,
+                                        size = 0L,
+                                        lastModified = 0L,
+                                        mimeType = MimeTypeResolver.resolve(name, isDir),
+                                        scheme = FileScheme.ROOT,
+                                        isReadOnly = false
+                                    )
+                                }
+                            }
+                            return@withContext emptyList()
+                        }
+
+                        // Not verified as directory by shell; try FileSystemManager before failing
+                        val fsFallback = runCatching {
+                            val fs = rootShell.ensureFileSystemManager()
+                            val extDir = fs.getFile(effPath)
+                            val children = extDir.listFiles() ?: return@runCatching null
+                            children.map { f ->
+                                val isDir = f.isDirectory
+                                val childPath = VfsUri.joinPath(vfsPath, f.name)
+                                FileNode(
+                                    uri = VfsUri.root(childPath),
+                                    path = childPath,
+                                    name = f.name,
+                                    isDirectory = isDir,
+                                    size = if (isDir) 0L else f.length(),
+                                    lastModified = f.lastModified(),
+                                    mimeType = MimeTypeResolver.resolve(f.name, isDir),
+                                    scheme = FileScheme.ROOT,
+                                    isReadOnly = false
+                                )
+                            }
+                        }.getOrNull()
+                        if (fsFallback != null) return@withContext fsFallback
+
+                        val err = lsLanRes.err.joinToString("\n")
+                            .ifBlank { lsLaRes.err.joinToString("\n") }
+                            .ifBlank { fullTimeRes.err.joinToString("\n") }
+                        throw IOException(friendlyError("list $vfsPath", err))
+                    }
                 }
             }
         }
@@ -105,7 +169,7 @@ class RootFileSystemProvider(
         val dirSymlinks = if (symlinkNames.isNotEmpty()) {
             val checkScript = symlinkNames.joinToString("; ") { name ->
                 val childEff = UnixStatParser.shellQuote(VfsUri.joinPath(effPath, name))
-                "test -d $childEff && echo ${UnixStatParser.shellQuote(name)}"
+                "test -d $childEff 2>/dev/null && echo ${UnixStatParser.shellQuote(name)}"
             }
             rootShell.exec(checkScript).out.map { it.trim() }.toSet()
         } else {
@@ -147,7 +211,7 @@ class RootFileSystemProvider(
 
         val meta = rawLine?.let { UnixStatParser.parseSimpleStatLine(it, symlinkTarget) }
         if (meta != null) {
-            val isDir = meta.isDirectory || (symlinkTarget != null && rootShell.exec("test -d $q").isSuccess)
+            val isDir = meta.isDirectory || (symlinkTarget != null && rootShell.exec("test -d $q 2>/dev/null").isSuccess)
             val displayName = vfsPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
             return@withContext FileNode(
                 uri = VfsUri.root(vfsPath),
@@ -172,7 +236,7 @@ class RootFileSystemProvider(
         val lsMeta = lsRes.out.firstOrNull()?.let { UnixStatParser.parseLsLine(it) }
         if (lsMeta != null) {
             val displayName = vfsPath.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
-            val isDir = lsMeta.isDirectory || (lsMeta.symlinkTarget != null && rootShell.exec("test -d $q").isSuccess)
+            val isDir = lsMeta.isDirectory || (lsMeta.symlinkTarget != null && rootShell.exec("test -d $q 2>/dev/null").isSuccess)
             return@withContext FileNode(
                 uri = VfsUri.root(vfsPath),
                 path = vfsPath,
@@ -246,18 +310,31 @@ class RootFileSystemProvider(
                 val extFile = fs.getFile(effPath)
                 extFile.newOutputStream(append)
             } catch (_: Throwable) {
-                // Fallback buffering output stream piped through su on close()
+                // Chunked base64 fallback so large files never exceed Linux ARG_MAX
                 val q = UnixStatParser.shellQuote(effPath)
-                val redirect = if (append) ">>" else ">"
                 object : ByteArrayOutputStream() {
                     override fun close() {
                         super.close()
-                        val b64 = Base64.getEncoder().encodeToString(toByteArray())
-                        val res = com.topjohnwu.superuser.Shell.cmd(
-                            "printf '%s' '$b64' | base64 -d $redirect $q"
-                        ).exec()
-                        if (!res.isSuccess) {
-                            throw IOException(friendlyError("write $vfsPath", res.err.joinToString("\n")))
+                        val data = toByteArray()
+                        val b64 = Base64.getEncoder().encodeToString(data)
+                        if (!append) {
+                            val initRes = com.topjohnwu.superuser.Shell.cmd(": > $q").exec()
+                            if (!initRes.isSuccess) {
+                                throw IOException(friendlyError("write $vfsPath", initRes.err.joinToString("\n")))
+                            }
+                        }
+                        val chunkSize = 32_768
+                        var offset = 0
+                        while (offset < b64.length) {
+                            val end = minOf(offset + chunkSize, b64.length)
+                            val chunk = b64.substring(offset, end)
+                            val res = com.topjohnwu.superuser.Shell.cmd(
+                                "printf '%s' '$chunk' | base64 -d >> $q"
+                            ).exec()
+                            if (!res.isSuccess) {
+                                throw IOException(friendlyError("write $vfsPath", res.err.joinToString("\n")))
+                            }
+                            offset = end
                         }
                     }
                 }

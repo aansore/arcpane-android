@@ -1,5 +1,6 @@
 package dev.arcpane.files.ui.explorer
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -9,11 +10,15 @@ import androidx.lifecycle.viewModelScope
 import dev.arcpane.files.data.AppLanguage
 import dev.arcpane.files.data.AppPreferences
 import dev.arcpane.files.data.BookmarkEntry
+import dev.arcpane.files.data.DefaultOpenRule
+import dev.arcpane.files.data.DefaultOpenRulesLogic
+import dev.arcpane.files.data.DefaultOpenTargetType
 import dev.arcpane.files.data.ExternalMimeCategory
 import dev.arcpane.files.data.ExternalOpenBridge
 import dev.arcpane.files.data.KnownHostsRepository
 import dev.arcpane.files.data.PreferencesRepository
 import dev.arcpane.files.data.RemoteConnectionRepository
+import dev.arcpane.files.data.ResolvedExternalApp
 import dev.arcpane.files.data.SortField
 import dev.arcpane.files.data.ThemeMode
 import dev.arcpane.files.ui.i18n.ArcStrings
@@ -27,6 +32,7 @@ import dev.arcpane.files.vfs.FileNode
 import dev.arcpane.files.vfs.FileScheme
 import dev.arcpane.files.vfs.MediaKind
 import dev.arcpane.files.vfs.MimeTypeResolver
+import dev.arcpane.files.vfs.VfsRecursiveSearch
 import dev.arcpane.files.vfs.VfsRegistry
 import dev.arcpane.files.vfs.VfsUri
 import dev.arcpane.files.vfs.archive.ArchiveFileSystemProvider
@@ -40,16 +46,19 @@ import dev.arcpane.files.vfs.remote.RemoteConnectionTester
 import dev.arcpane.files.vfs.remote.SmbShareEnumerator
 import dev.arcpane.files.vfs.remote.SmbShareInfo
 import dev.arcpane.files.vfs.remote.SshHostKey
-import dev.arcpane.files.vfs.root.RootPathResolver
 import dev.arcpane.files.vfs.root.RootShellManager
 import dev.arcpane.files.vfs.root.RootStatus
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class ActiveConflictPrompt(
@@ -81,6 +90,7 @@ data class ExplorerUiState(
     val propertyCalculatedSize: Long? = null,
     val chmodNode: FileNode? = null,
     val openWithNode: FileNode? = null,
+    val openWithResolvedApps: List<ResolvedExternalApp> = emptyList(),
     val showStoragePermissionBanner: Boolean = false,
     val testResult: ConnectionTestResult? = null,
     val isTestingConnection: Boolean = false,
@@ -120,6 +130,8 @@ class ExplorerViewModel(
     private val _uiState = MutableStateFlow(ExplorerUiState())
     val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
 
+    private val searchJobs = mutableMapOf<PaneId, Job>()
+
     init {
         viewModelScope.launch {
             knownHostsRepo.load()
@@ -152,7 +164,12 @@ class ExplorerViewModel(
 
         viewModelScope.launch { rootShell.probeRoot() }
         viewModelScope.launch {
-            rootShell.status.collect { status -> _uiState.update { it.copy(rootStatus = status) } }
+            rootShell.status.collect { status ->
+                _uiState.update { it.copy(rootStatus = status) }
+                if (status == RootStatus.AVAILABLE && _uiState.value.preferences.rootEnabled) {
+                    applyRootSchemeToPanes(enableRoot = true)
+                }
+            }
         }
         viewModelScope.launch {
             prefsRepo.preferences.collect { prefs -> _uiState.update { it.copy(preferences = prefs) } }
@@ -219,38 +236,89 @@ class ExplorerViewModel(
                 val ok = rootShell.probeRoot()
                 if (ok) {
                     prefsRepo.setRootEnabled(true)
+                    _uiState.update { it.copy(preferences = it.preferences.copy(rootEnabled = true)) }
                     toast(str().toastRootEnabled)
-                    // Immediately escalate active pane if currently on a restricted path or permission error
-                    val active = _uiState.value.activePaneState
-                    val parsed = VfsUri.parse(active.currentUri)
-                    if (parsed.scheme == FileScheme.LOCAL &&
-                        (RootPathResolver.isAndroidRestrictedPath(parsed.path) || active.error != null)
-                    ) {
-                        navigateTo(active.id, VfsUri.root(parsed.path), pushHistory = false)
-                    }
+                    applyRootSchemeToPanes(enableRoot = true)
                 } else {
                     prefsRepo.setRootEnabled(false)
                     toast(str().toastRootUnavailable)
                 }
             } else {
                 prefsRepo.setRootEnabled(false)
+                _uiState.update { it.copy(preferences = it.preferences.copy(rootEnabled = false)) }
                 toast(str().toastRootDisabled)
+                applyRootSchemeToPanes(enableRoot = false)
             }
         }
+    }
+
+    private fun applyRootSchemeToPanes(enableRoot: Boolean) {
+        var changedLeft = false
+        var changedRight = false
+        listOf(PaneId.LEFT, PaneId.RIGHT).forEach { paneId ->
+            val pane = getPane(paneId)
+            val parsed = VfsUri.parse(pane.currentUri)
+            val targetUri = when {
+                enableRoot && parsed.scheme == FileScheme.LOCAL -> VfsUri.root(parsed.path)
+                !enableRoot && parsed.scheme == FileScheme.ROOT -> VfsUri.local(parsed.path)
+                else -> null
+            }
+            if (targetUri != null && targetUri != pane.currentUri) {
+                val savedPos = pane.scrollPositions[pane.currentUri]
+                val nextPositions = if (savedPos != null) {
+                    pane.scrollPositions + (targetUri to savedPos)
+                } else {
+                    pane.scrollPositions
+                }
+                updatePane(paneId) {
+                    it.copy(
+                        currentUri = targetUri,
+                        scrollPositions = nextPositions,
+                        error = null
+                    )
+                }
+                persistPane(paneId)
+                if (paneId == PaneId.LEFT) changedLeft = true else changedRight = true
+            } else if (enableRoot && parsed.scheme == FileScheme.ROOT && pane.error != null) {
+                if (paneId == PaneId.LEFT) changedLeft = true else changedRight = true
+            }
+        }
+        if (changedLeft) refreshPane(PaneId.LEFT)
+        if (changedRight) refreshPane(PaneId.RIGHT)
     }
 
     private fun resolveTargetUriWithRootEscalation(rawUri: String): String {
         val parsed = VfsUri.parse(rawUri)
         val rootReady = _uiState.value.preferences.rootEnabled && _uiState.value.rootStatus == RootStatus.AVAILABLE
-        if (rootReady && parsed.scheme == FileScheme.LOCAL && RootPathResolver.isAndroidRestrictedPath(parsed.path)) {
+        if (rootReady && parsed.scheme == FileScheme.LOCAL) {
             return VfsUri.root(parsed.path)
         }
         return rawUri
     }
 
+    fun saveScrollPosition(paneId: PaneId, uri: String, index: Int, offset: Int) {
+        if (uri.isBlank()) return
+        val pane = getPane(paneId)
+        val prev = pane.scrollPositions[uri]
+        if (prev != null && prev.index == index && prev.offset == offset) return
+        val updated = LinkedHashMap<String, ScrollPosition>(pane.scrollPositions)
+        updated.remove(uri)
+        updated[uri] = ScrollPosition(index = index.coerceAtLeast(0), offset = offset.coerceAtLeast(0))
+        while (updated.size > 128) {
+            val firstKey = updated.keys.firstOrNull() ?: break
+            updated.remove(firstKey)
+        }
+        updatePane(paneId) { it.copy(scrollPositions = updated) }
+    }
+
+    private fun cancelSearch(paneId: PaneId) {
+        searchJobs.remove(paneId)?.cancel()
+    }
+
     fun navigateTo(paneId: PaneId, targetUri: String, pushHistory: Boolean = true) {
         val effectiveUri = resolveTargetUriWithRootEscalation(targetUri)
         val pane = getPane(paneId)
+        cancelSearch(paneId)
         val nextStack = if (pushHistory && pane.currentUri != effectiveUri) {
             (pane.backStack + pane.currentUri).takeLast(64)
         } else {
@@ -262,6 +330,10 @@ class ExplorerViewModel(
                 selectedUris = emptySet(),
                 lastSelectedUri = null,
                 searchQuery = "",
+                searchResults = emptyList(),
+                isSearching = false,
+                searchScannedDirs = 0,
+                searchTruncated = false,
                 backStack = nextStack
             )
         }
@@ -280,6 +352,7 @@ class ExplorerViewModel(
             return true
         }
         if (pane.backStack.isNotEmpty()) {
+            cancelSearch(paneId)
             val prev = pane.backStack.last()
             val remaining = pane.backStack.dropLast(1)
             updatePane(paneId) {
@@ -287,7 +360,12 @@ class ExplorerViewModel(
                     currentUri = prev,
                     backStack = remaining,
                     selectedUris = emptySet(),
-                    lastSelectedUri = null
+                    lastSelectedUri = null,
+                    searchQuery = "",
+                    searchResults = emptyList(),
+                    isSearching = false,
+                    searchScannedDirs = 0,
+                    searchTruncated = false
                 )
             }
             persistPane(paneId)
@@ -315,11 +393,20 @@ class ExplorerViewModel(
                 val provider = vfsRegistry.providerForUri(initialUri)
                 val entries = provider.list(initialUri)
                 updatePane(paneId) {
-                    it.copy(entries = entries, isLoading = false, error = null)
+                    if (it.currentUri != initialUri) it
+                    else it.copy(
+                        entries = entries,
+                        entriesLoadedForUri = initialUri,
+                        isLoading = false,
+                        error = null
+                    )
                 }
             } catch (_: ArchivePasswordRequiredException) {
                 val parsed = VfsUri.parse(initialUri)
-                updatePane(paneId) { it.copy(isLoading = false, error = str().errArchivePasswordRequired) }
+                updatePane(paneId) {
+                    if (it.currentUri != initialUri) it
+                    else it.copy(isLoading = false, error = str().errArchivePasswordRequired)
+                }
                 _uiState.update {
                     it.copy(
                         passwordPrompt = PasswordPromptState(
@@ -343,6 +430,7 @@ class ExplorerViewModel(
                             it.copy(
                                 currentUri = rootUri,
                                 entries = rootEntries,
+                                entriesLoadedForUri = rootUri,
                                 isLoading = false,
                                 error = null
                             )
@@ -357,7 +445,8 @@ class ExplorerViewModel(
                     }
                 }
                 updatePane(paneId) {
-                    it.copy(isLoading = false, error = e.message ?: str().errReadDirectory)
+                    if (it.currentUri != initialUri) it
+                    else it.copy(isLoading = false, error = e.message ?: str().errReadDirectory)
                 }
             }
         }
@@ -380,6 +469,54 @@ class ExplorerViewModel(
             navigateTo(paneId, node.uri)
             return
         }
+
+        // Apply saved per-extension default open rule before built-in heuristics
+        val rule = DefaultOpenRulesLogic.findRule(_uiState.value.preferences.defaultOpenRules, node.extension)
+        if (rule != null) {
+            when (rule.targetType) {
+                DefaultOpenTargetType.BUILT_IN_MEDIA -> {
+                    if (MimeTypeResolver.mediaKind(node) != null) {
+                        openNodeInBuiltInMedia(paneId, node, onOpenMedia)
+                        return
+                    }
+                }
+                DefaultOpenTargetType.BUILT_IN_TEXT -> {
+                    onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+                    return
+                }
+                DefaultOpenTargetType.BUILT_IN_HEX -> {
+                    onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+                    return
+                }
+                DefaultOpenTargetType.EXTERNAL_APP -> {
+                    openExternalDirect(
+                        node = node,
+                        category = rule.mimeCategory,
+                        targetPackage = rule.packageName,
+                        targetActivity = rule.activityName,
+                        appLabel = rule.appLabel,
+                        saveAsDefault = false,
+                        useChooser = false,
+                        fallbackToOpenWith = true
+                    )
+                    return
+                }
+                DefaultOpenTargetType.EXTERNAL_CATEGORY -> {
+                    openExternalDirect(
+                        node = node,
+                        category = rule.mimeCategory,
+                        targetPackage = null,
+                        targetActivity = null,
+                        appLabel = null,
+                        saveAsDefault = false,
+                        useChooser = false,
+                        fallbackToOpenWith = true
+                    )
+                    return
+                }
+            }
+        }
+
         if (node.scheme != FileScheme.ARCHIVE && MimeTypeResolver.isBrowseableArchive(node.name)) {
             navigateTo(paneId, VfsUri.archive(node.uri, "/"))
             return
@@ -391,7 +528,7 @@ class ExplorerViewModel(
         } else if (node.extension in setOf("so", "bin", "dex", "img", "elf", "dat")) {
             onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
         } else {
-            _uiState.update { it.copy(openWithNode = node) }
+            showOpenWith(node)
         }
     }
 
@@ -407,26 +544,151 @@ class ExplorerViewModel(
         onOpenMedia(kind, playlist, startIndex)
     }
 
+    fun openWithBuiltInChoice(
+        paneId: PaneId,
+        node: FileNode,
+        targetType: DefaultOpenTargetType,
+        saveAsDefault: Boolean,
+        onOpenTextEditor: (String, Boolean) -> Unit,
+        onOpenHexEditor: (String, Boolean) -> Unit,
+        onOpenMedia: (MediaKind, List<FileNode>, Int) -> Unit
+    ) {
+        dismissOpenWith()
+        if (saveAsDefault && node.extension.isNotBlank()) {
+            val label = when (targetType) {
+                DefaultOpenTargetType.BUILT_IN_MEDIA -> when (MimeTypeResolver.mediaKind(node)) {
+                    MediaKind.IMAGE -> str().builtInImageViewer
+                    MediaKind.VIDEO -> str().builtInVideoPlayer
+                    MediaKind.AUDIO -> str().builtInAudioPlayer
+                    null -> str().builtInMediaPlayerFallback
+                }
+                DefaultOpenTargetType.BUILT_IN_TEXT -> str().builtInTextEditor
+                DefaultOpenTargetType.BUILT_IN_HEX -> str().builtInHexEditor
+                else -> targetType.name
+            }
+            setDefaultOpenRule(
+                DefaultOpenRule(
+                    extension = node.extension,
+                    targetType = targetType,
+                    appLabel = label
+                )
+            )
+        }
+        when (targetType) {
+            DefaultOpenTargetType.BUILT_IN_MEDIA -> openNodeInBuiltInMedia(paneId, node, onOpenMedia)
+            DefaultOpenTargetType.BUILT_IN_TEXT -> onOpenTextEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+            DefaultOpenTargetType.BUILT_IN_HEX -> onOpenHexEditor(node.uri, node.scheme == FileScheme.ARCHIVE)
+            else -> Unit
+        }
+    }
+
     fun openExternal(node: FileNode, category: ExternalMimeCategory) {
-        _uiState.update { it.copy(openWithNode = null) }
+        openExternalDirect(
+            node = node,
+            category = category,
+            targetPackage = null,
+            targetActivity = null,
+            appLabel = null,
+            saveAsDefault = false,
+            useChooser = true
+        )
+    }
+
+    fun openExternalDirect(
+        node: FileNode,
+        category: ExternalMimeCategory = ExternalMimeCategory.AUTO,
+        targetPackage: String? = null,
+        targetActivity: String? = null,
+        appLabel: String? = null,
+        saveAsDefault: Boolean = false,
+        useChooser: Boolean = false,
+        fallbackToOpenWith: Boolean = false
+    ) {
+        _uiState.update { it.copy(openWithNode = null, openWithResolvedApps = emptyList()) }
+        if (saveAsDefault && node.extension.isNotBlank()) {
+            val isExplicitApp = !targetPackage.isNullOrBlank()
+            val label = appLabel?.takeIf { it.isNotBlank() } ?: str().externalCategoryLabel(category)
+            setDefaultOpenRule(
+                DefaultOpenRule(
+                    extension = node.extension,
+                    targetType = if (isExplicitApp) DefaultOpenTargetType.EXTERNAL_APP else DefaultOpenTargetType.EXTERNAL_CATEGORY,
+                    packageName = targetPackage,
+                    activityName = targetActivity,
+                    appLabel = label,
+                    mimeCategory = category
+                )
+            )
+        }
         viewModelScope.launch {
             try {
-                val intent = externalOpenBridge.buildViewIntent(node, category)
-                context.startActivity(Intent.createChooser(intent, "Open ${node.name}").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                val intent = externalOpenBridge.buildViewIntent(
+                    node = node,
+                    category = category,
+                    targetPackage = targetPackage,
+                    targetActivity = targetActivity
+                )
+                val launchIntent = if (useChooser && targetPackage.isNullOrBlank()) {
+                    Intent.createChooser(intent, "Open ${node.name}").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                } else {
+                    intent
+                }
+                context.startActivity(launchIntent)
+            } catch (anf: ActivityNotFoundException) {
+                toast(str().toastOpenFailed(anf.message.orEmpty()))
+                if (fallbackToOpenWith) showOpenWith(node)
             } catch (e: Throwable) {
                 toast(str().toastOpenFailed(e.message.orEmpty()))
             }
         }
     }
 
+    fun setDefaultOpenRule(rule: DefaultOpenRule) {
+        val ext = DefaultOpenRulesLogic.normalizeExtension(rule.extension)
+        if (ext.isEmpty()) return
+        val nextMap = DefaultOpenRulesLogic.withRule(_uiState.value.preferences.defaultOpenRules, rule)
+        _uiState.update { it.copy(preferences = it.preferences.copy(defaultOpenRules = nextMap)) }
+        viewModelScope.launch {
+            prefsRepo.setDefaultOpenRule(rule)
+            toast(str().toastDefaultSaved(ext, rule.appLabel ?: rule.targetType.name))
+        }
+    }
+
+    fun clearDefaultOpenRule(extension: String) {
+        val ext = DefaultOpenRulesLogic.normalizeExtension(extension)
+        if (ext.isEmpty()) return
+        val nextMap = DefaultOpenRulesLogic.withoutExtension(_uiState.value.preferences.defaultOpenRules, ext)
+        _uiState.update { it.copy(preferences = it.preferences.copy(defaultOpenRules = nextMap)) }
+        viewModelScope.launch {
+            prefsRepo.removeDefaultOpenRule(ext)
+            toast(str().toastDefaultCleared(ext))
+        }
+    }
+
+    fun clearAllDefaultOpenRules() {
+        _uiState.update { it.copy(preferences = it.preferences.copy(defaultOpenRules = emptyMap())) }
+        viewModelScope.launch {
+            prefsRepo.clearAllDefaultOpenRules()
+            toast(str().toastAllDefaultsCleared)
+        }
+    }
+
     fun showOpenWith(node: FileNode) {
-        _uiState.update { it.copy(openWithNode = node) }
+        _uiState.update { it.copy(openWithNode = node, openWithResolvedApps = emptyList()) }
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                externalOpenBridge.queryExternalApps(node)
+            }
+            _uiState.update { state ->
+                if (state.openWithNode?.uri == node.uri) state.copy(openWithResolvedApps = apps)
+                else state
+            }
+        }
     }
 
     fun dismissOpenWith() {
-        _uiState.update { it.copy(openWithNode = null) }
+        _uiState.update { it.copy(openWithNode = null, openWithResolvedApps = emptyList()) }
     }
 
     fun toggleSelection(paneId: PaneId, uri: String) {
@@ -462,7 +724,49 @@ class ExplorerViewModel(
     }
 
     fun updateSearch(paneId: PaneId, query: String) {
-        updatePane(paneId) { it.copy(searchQuery = query) }
+        cancelSearch(paneId)
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            updatePane(paneId) {
+                it.copy(
+                    searchQuery = query,
+                    searchResults = emptyList(),
+                    isSearching = false,
+                    searchScannedDirs = 0,
+                    searchTruncated = false
+                )
+            }
+            return
+        }
+        val rootUri = getPane(paneId).currentUri
+        val showHidden = _uiState.value.preferences.showHiddenFiles
+        updatePane(paneId) {
+            it.copy(
+                searchQuery = query,
+                isSearching = true,
+                searchScannedDirs = 0,
+                searchTruncated = false
+            )
+        }
+        searchJobs[paneId] = viewModelScope.launch {
+            delay(220L)
+            VfsRecursiveSearch.search(
+                rootUri = rootUri,
+                query = trimmed,
+                showHidden = showHidden,
+                vfsRegistry = vfsRegistry
+            ).collect { progress ->
+                updatePane(paneId) { pane ->
+                    if (pane.currentUri != rootUri || pane.searchQuery.trim() != trimmed) pane
+                    else pane.copy(
+                        searchResults = progress.matches,
+                        searchScannedDirs = progress.scannedDirs,
+                        searchTruncated = progress.truncated,
+                        isSearching = !progress.isComplete
+                    )
+                }
+            }
+        }
     }
 
     fun setSort(paneId: PaneId, field: SortField, ascending: Boolean) {
@@ -891,13 +1195,23 @@ class ExplorerViewModel(
 
     fun visibleEntries(paneId: PaneId): List<FileNode> {
         val pane = getPane(paneId)
-        return ExplorerLogic.filterAndSort(
-            entries = pane.entries,
-            showHidden = _uiState.value.preferences.showHiddenFiles,
-            query = pane.searchQuery,
-            sortField = pane.sortField,
-            ascending = pane.sortAscending
-        )
+        return if (pane.searchQuery.isNotBlank()) {
+            ExplorerLogic.filterAndSort(
+                entries = pane.searchResults,
+                showHidden = true,
+                query = "",
+                sortField = pane.sortField,
+                ascending = pane.sortAscending
+            )
+        } else {
+            ExplorerLogic.filterAndSort(
+                entries = pane.entries,
+                showHidden = _uiState.value.preferences.showHiddenFiles,
+                query = "",
+                sortField = pane.sortField,
+                ascending = pane.sortAscending
+            )
+        }
     }
 
     private fun getPane(paneId: PaneId): PaneState =

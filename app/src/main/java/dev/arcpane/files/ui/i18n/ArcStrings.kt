@@ -354,6 +354,28 @@ interface ArcStrings {
     val audioRepeatOne: String
     val audioShuffle: String
 
+    // v0.2.3 recursive search, beautified Open With, default open rules, full root access
+    val searchingSubdirs: String
+    val searchNoResults: String
+    val searchResultCount: (Int, Boolean) -> String
+    val clearSearch: String
+    val builtInMediaPlayerFallback: String
+    val openWithSheetSubtitle: (String, String) -> String
+    val openWithSetDefault: (String) -> String
+    val openWithCurrentDefault: (String) -> String
+    val openWithClearDefault: String
+    val openWithBuiltInSection: String
+    val openWithInstalledAppsSection: String
+    val openWithByTypeSection: String
+    val openWithNoAppsFound: String
+    val openWithDefaultBadge: String
+    val defaultHandlersTitle: String
+    val defaultHandlersSubtitle: (Int) -> String
+    val defaultHandlersEmpty: String
+    val toastDefaultSaved: (String, String) -> String
+    val toastDefaultCleared: (String) -> String
+    val toastAllDefaultsCleared: String
+
     fun languageLabel(lang: AppLanguage): String = when (lang) {
         AppLanguage.SYSTEM -> langSystem
         AppLanguage.ZH -> langZh
@@ -456,7 +478,7 @@ private object EnglishArcStrings : ArcStrings {
     override val toggleDualSinglePane: String = "Toggle Dual/Single Pane"
     override val transfers: String = "Transfers"
     override val storagePermissionBanner: String = "All-files access required to browse local storage"
-    override val filterPlaceholder: String = "Filter active pane..."
+    override val filterPlaceholder: String = "Search recursively in current folder..."
     override val closeSearch: String = "Close search"
     override val actionCopyToOther: String = "Copy"
     override val actionMoveToOther: String = "Move"
@@ -487,7 +509,7 @@ private object EnglishArcStrings : ArcStrings {
     override val localTerminalSubtitle: String = "Open interactive PTY shell"
     override val sectionRootAccess: String = "Root Access"
     override val rootMode: String = "Root Mode"
-    override val rootGranted: String = "Granted (/data/media ready)"
+    override val rootGranted: String = "Granted (full filesystem access)"
     override val rootChecking: String = "Detecting su..."
     override val rootUnavailable: String = "Not rooted"
     override val rootUnknown: String = "Unknown"
@@ -695,7 +717,7 @@ private object EnglishArcStrings : ArcStrings {
     override val cursorUnderline: String = "Underline"
     override val cursorBar: String = "Bar"
     override val scrollbackLinesPill: (Int) -> String = { n -> "↑ $n lines · ↓" }
-    override val toastRootEnabled: String = "Root mode enabled — Android/data unlocked"
+    override val toastRootEnabled: String = "Root mode enabled — full system access unlocked"
     override val toastRootUnavailable: String = "Root access unavailable on this device"
     override val toastRootDisabled: String = "Root mode disabled"
     override val toastSyncedOtherPane: String = "Synced other pane"
@@ -767,6 +789,27 @@ private object EnglishArcStrings : ArcStrings {
     override val audioRepeatList: String = "List"
     override val audioRepeatOne: String = "One"
     override val audioShuffle: String = "Shuffle"
+
+    override val searchingSubdirs: String = "Searching subdirectories..."
+    override val searchNoResults: String = "No matching files found"
+    override val searchResultCount: (Int, Boolean) -> String = { n, trunc -> if (trunc) "$n+" else "$n" }
+    override val clearSearch: String = "Clear search"
+    override val builtInMediaPlayerFallback: String = "Built-in Media Player"
+    override val openWithSheetSubtitle: (String, String) -> String = { size, mime -> "$size · $mime" }
+    override val openWithSetDefault: (String) -> String = { ext -> "Always open .$ext files with selected app" }
+    override val openWithCurrentDefault: (String) -> String = { name -> "Default: $name" }
+    override val openWithClearDefault: String = "Clear"
+    override val openWithBuiltInSection: String = "ArcPane Built-in"
+    override val openWithInstalledAppsSection: String = "External Apps"
+    override val openWithByTypeSection: String = "Open via System Chooser"
+    override val openWithNoAppsFound: String = "No specific app detected; pick a type below"
+    override val openWithDefaultBadge: String = "Default"
+    override val defaultHandlersTitle: String = "Default Open Apps"
+    override val defaultHandlersSubtitle: (Int) -> String = { n -> "$n file types configured" }
+    override val defaultHandlersEmpty: String = "No default app rules configured yet"
+    override val toastDefaultSaved: (String, String) -> String = { ext, app -> "Default for .$ext set to $app" }
+    override val toastDefaultCleared: (String) -> String = { ext -> "Cleared default for .$ext" }
+    override val toastAllDefaultsCleared: String = "Cleared all default app rules"
 }
 
 @Immutable
@@ -808,7 +851,7 @@ private object ChineseArcStrings : ArcStrings {
     override val toggleDualSinglePane: String = "切换双栏/单栏"
     override val transfers: String = "传输任务"
     override val storagePermissionBanner: String = "浏览本地存储需要授予所有文件访问权限"
-    override val filterPlaceholder: String = "过滤当前栏文件..."
+    override val filterPlaceholder: String = "在当前目录递归搜索..."
     override val closeSearch: String = "关闭搜索"
     override val actionCopyToOther: String = "复制"
     override val actionMoveToOther: String = "移动"
@@ -839,7 +882,7 @@ private object ChineseArcStrings : ArcStrings {
     override val localTerminalSubtitle: String = "打开交互式 PTY 终端"
     override val sectionRootAccess: String = "Root 权限"
     override val rootMode: String = "Root 模式"
-    override val rootGranted: String = "已授权 (/data/media 就绪)"
+    override val rootGranted: String = "已授权（全部系统目录可访问）"
     override val rootChecking: String = "正在检测 su..."
     override val rootUnavailable: String = "未获取 Root"
     override val rootUnknown: String = "未知"
@@ -1047,7 +1090,7 @@ private object ChineseArcStrings : ArcStrings {
     override val cursorUnderline: String = "下划线"
     override val cursorBar: String = "竖线"
     override val scrollbackLinesPill: (Int) -> String = { n -> "↑ $n 行 · 回到底部↓" }
-    override val toastRootEnabled: String = "已启用 Root 模式 — Android/data 已解锁"
+    override val toastRootEnabled: String = "已启用 Root 模式 — 已解锁全部系统目录"
     override val toastRootUnavailable: String = "当前设备未获取到 Root 权限"
     override val toastRootDisabled: String = "已关闭 Root 模式"
     override val toastSyncedOtherPane: String = "已同步另一栏路径"
@@ -1119,6 +1162,27 @@ private object ChineseArcStrings : ArcStrings {
     override val audioRepeatList: String = "列表循环"
     override val audioRepeatOne: String = "单曲循环"
     override val audioShuffle: String = "随机播放"
+
+    override val searchingSubdirs: String = "正在递归搜索子目录..."
+    override val searchNoResults: String = "未找到匹配的文件或文件夹"
+    override val searchResultCount: (Int, Boolean) -> String = { n, trunc -> if (trunc) "$n+" else "$n" }
+    override val clearSearch: String = "清空搜索"
+    override val builtInMediaPlayerFallback: String = "内置媒体播放器"
+    override val openWithSheetSubtitle: (String, String) -> String = { size, mime -> "$size · $mime" }
+    override val openWithSetDefault: (String) -> String = { ext -> "以后点击 .$ext 文件默认使用此方式打开" }
+    override val openWithCurrentDefault: (String) -> String = { name -> "当前默认：$name" }
+    override val openWithClearDefault: String = "清除"
+    override val openWithBuiltInSection: String = "ArcPane 内置工具"
+    override val openWithInstalledAppsSection: String = "外部应用"
+    override val openWithByTypeSection: String = "按类型调用系统选择"
+    override val openWithNoAppsFound: String = "未检测到专用应用，可按下方类型调用系统打开"
+    override val openWithDefaultBadge: String = "默认"
+    override val defaultHandlersTitle: String = "默认打开方式"
+    override val defaultHandlersSubtitle: (Int) -> String = { n -> "已配置 $n 种文件类型默认应用" }
+    override val defaultHandlersEmpty: String = "暂未设置任何文件默认打开方式"
+    override val toastDefaultSaved: (String, String) -> String = { ext, app -> "已将 .$ext 默认打开方式设为 $app" }
+    override val toastDefaultCleared: (String) -> String = { ext -> "已清除 .$ext 的默认打开方式" }
+    override val toastAllDefaultsCleared: String = "已清空全部默认打开方式"
 }
 
 val LocalArcStrings = compositionLocalOf { ArcStrings.english }

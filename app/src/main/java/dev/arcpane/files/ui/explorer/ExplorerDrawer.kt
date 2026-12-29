@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChevronRight
@@ -84,6 +85,7 @@ fun ExplorerDrawerContent(
     rootStatus: RootStatus,
     connections: List<RemoteConnection>,
     knownHostsCount: Int,
+    defaultOpenRulesCount: Int,
     onNavigate: (String) -> Unit,
     onOpenTerminal: (startAsRoot: Boolean) -> Unit,
     onToggleRoot: () -> Unit,
@@ -100,6 +102,7 @@ fun ExplorerDrawerContent(
     onDeleteConnection: (String) -> Unit,
     onConnectRemote: (RemoteConnection) -> Unit,
     onOpenKnownHosts: () -> Unit,
+    onOpenDefaultHandlers: () -> Unit,
     onClearCache: () -> Unit,
     onCloseDrawer: () -> Unit
 ) {
@@ -329,20 +332,6 @@ fun ExplorerDrawerContent(
                             onCheckedChange = { onToggleRoot() },
                             colors = arcSwitchColors()
                         )
-                    }
-                    if (preferences.rootEnabled && rootStatus == RootStatus.AVAILABLE) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DrawerShortcutChip("/", fontScale) { onNavigate(VfsUri.root("/")); onCloseDrawer() }
-                            DrawerShortcutChip("/system", fontScale) { onNavigate(VfsUri.root("/system")); onCloseDrawer() }
-                            DrawerShortcutChip("/data", fontScale) { onNavigate(VfsUri.root("/data")); onCloseDrawer() }
-                            DrawerShortcutChip("Android/data", fontScale) {
-                                onNavigate(VfsUri.root("$storageRoot/Android/data"))
-                                onCloseDrawer()
-                            }
-                        }
                     }
                 }
             }
@@ -779,6 +768,46 @@ fun ExplorerDrawerContent(
                         }
                     }
 
+                    // Default Open Apps row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenDefaultHandlers)
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(rowBoxSize)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(rowIconSize)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                strings.defaultHandlersTitle,
+                                fontSize = (12.5f * fontScale).sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                strings.defaultHandlersSubtitle(defaultOpenRulesCount),
+                                fontSize = (10f * fontScale).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     // Clear cache row
                     Row(
                         modifier = Modifier
@@ -961,30 +990,6 @@ private fun DrawerStandaloneRowCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DrawerShortcutChip(
-    label: String,
-    fontScale: Float,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Text(
-            text = label,
-            fontSize = (11.5f * fontScale).sp,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
-        )
     }
 }
 
