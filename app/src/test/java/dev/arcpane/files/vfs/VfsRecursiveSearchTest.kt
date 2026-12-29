@@ -25,7 +25,7 @@ class VfsRecursiveSearchTest {
         val hiddenDir = File(root, ".secret").apply { mkdirs() }
         File(hiddenDir, "hidden_note.txt").writeText("shh")
 
-        val registry = VfsRegistry(listOf(LocalFileSystemProvider()))
+        val registry = VfsRegistry().apply { register(LocalFileSystemProvider()) }
         val rootUri = VfsUri.local(root.absolutePath)
 
         val visibleProgress = VfsRecursiveSearch.search(
@@ -72,7 +72,7 @@ class VfsRecursiveSearchTest {
 
     @Test
     fun blankQueryReturnsEmptyCompleteProgress() = runTest {
-        val registry = VfsRegistry(listOf(LocalFileSystemProvider()))
+        val registry = VfsRegistry().apply { register(LocalFileSystemProvider()) }
         val res = VfsRecursiveSearch.search(
             rootUri = VfsUri.local(tempFolder.root.absolutePath),
             query = "   ",
